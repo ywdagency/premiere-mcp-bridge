@@ -1,11 +1,12 @@
 # Release verification and maintenance
 
-The current preview is [v0.4.6](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.6). It adds durable render batches, exact-output completion-event correlation, official class-event contracts and semantic backup comparison. The exact eight-file installer, executing runtime and retained folder approval are verified on macOS Premiere 26.5. Native CineForm tests failed; ProRes completion, successful alpha output and replacement/restoration remain unverified. Automatic replacement is disabled. There are 47 full MCP tools or 21 in read-only mode. Windows remains experimental. See the [0.4.6 report](candidate-0.4.6.md) and [partial native pilot](native-check-0.4.6.md).
+The current preview is [v0.4.16](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.16). It adds in-panel project chat on macOS. See [companion setup](../installation.md#enable-project-chat-on-macos) and [live Codex verification](candidate-0.4.16.md).
 
 ## Evidence
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.16](candidate-0.4.16.md) | Exact installer/runtime on macOS, same-project Codex chat, live streaming, Stop, Retry and history restoration |
 | [0.4.6](candidate-0.4.6.md) | Exact installer/runtime/grant, partial render pilot; successful alpha and replacement/restoration unverified |
 | [0.4.4](candidate-0.4.4.md) | Combined installer/source/runtime, retained grant, bin creation and existing-item moves; 0.4.3 scope checks retained |
 | [0.4.2](candidate-0.4.2.md) | Eight-file installer, native activation, retained grant and basic panel controls; browser/fixture interaction tests |

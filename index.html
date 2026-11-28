@@ -8,34 +8,119 @@
   </head>
   <body>
     <main class="panel-shell" aria-label="Premiere MCP Bridge">
-      <section class="controls" aria-label="Bridge controls">
-        <div id="connection-control" class="action">
-          <button id="toggle-connection" type="button">Stop</button>
-          <span id="connection-label" class="action-face" aria-hidden="true">Stop</span>
+      <header class="bridge-strip">
+        <div class="control control-title" data-disabled="true">
+          <button id="chat-title" type="button" aria-expanded="false" aria-controls="chat-history" aria-label="Chat history" disabled></button>
+          <span class="control-face" aria-hidden="true"><span id="chat-title-label">New chat</span><img src="assets/chat-chevron.svg" alt="" /></span>
         </div>
-        <div id="reload-control" class="action reload">
-          <button id="reload-bridge" type="button">Reload</button>
-          <span id="reload-label" class="action-face" aria-hidden="true">Reload</span>
+        <div class="toolbar-actions">
+          <div id="chat-bridge-status" class="bridge-indicator" tabindex="0" role="group" aria-label="Bridge status" aria-describedby="chat-bridge-status-label" data-state="pending">
+            <span class="bridge-dot" aria-hidden="true"></span>
+            <span id="chat-bridge-status-label" class="bridge-tooltip" role="tooltip">Bridge starting…</span>
+          </div>
+          <div class="control control-settings">
+            <button id="bridge-menu" type="button" aria-controls="bridge-settings" aria-expanded="false">Settings</button>
+            <span class="control-face" aria-hidden="true">Settings</span>
+          </div>
+          <div class="control control-square" data-disabled="true">
+            <button id="chat-new" type="button" aria-label="New chat" title="New chat" disabled></button>
+            <span class="control-face" aria-hidden="true"><img src="assets/chat-plus.svg" alt="" /></span>
+          </div>
+        </div>
+        <div class="chat-history" id="chat-history" aria-label="Project conversations" style="display: none">
+          <div class="history-context">
+            <strong id="chat-project">No project</strong>
+            <span id="chat-sequence"></span>
+          </div>
+          <div id="chat-history-items"></div>
+        </div>
+      </header>
+
+      <section class="bridge-settings" id="bridge-settings" style="display: none" aria-labelledby="settings-title">
+        <header class="settings-header">
+          <h2 id="settings-title">Settings</h2>
+          <div class="control control-back">
+            <button type="button" id="chat-settings-back">Back to chat</button>
+            <span class="control-face" aria-hidden="true">Back to chat</span>
+          </div>
+        </header>
+        <section class="settings-group" aria-labelledby="agents-title">
+          <h3 id="agents-title">Agents</h3>
+          <div class="agents">
+            <article class="agent-row">
+              <div class="agent-identity"><strong>Codex</strong><p id="chat-agent-status-codex">Checking connection…</p></div>
+              <div class="agent-actions">
+                <div class="control" data-disabled="true">
+                  <button type="button" id="chat-agent-action-codex" disabled>Connect</button>
+                  <span class="control-face" data-label aria-hidden="true">Connect</span>
+                </div>
+                <div class="control" style="visibility: hidden" data-disabled="true">
+                  <button type="button" id="chat-agent-reconnect-codex" disabled>Reconnect</button>
+                  <span class="control-face" aria-hidden="true">Reconnect</span>
+                </div>
+              </div>
+            </article>
+            <article class="agent-row">
+              <div class="agent-identity"><strong>Claude Code</strong><p id="chat-agent-status-claude">Not connected</p></div>
+              <div class="agent-actions">
+                <div class="control" data-disabled="true">
+                  <button type="button" id="chat-agent-action-claude" disabled>Connect</button>
+                  <span class="control-face" data-label aria-hidden="true">Connect</span>
+                </div>
+                <div class="control" style="visibility: hidden" data-disabled="true">
+                  <button type="button" id="chat-agent-reconnect-claude" disabled>Reconnect</button>
+                  <span class="control-face" aria-hidden="true">Reconnect</span>
+                </div>
+              </div>
+            </article>
+          </div>
+        </section>
+        <section class="settings-group" aria-labelledby="bridge-title">
+          <header class="settings-header">
+            <h3 id="bridge-title">Bridge</h3>
+            <a id="plugin-version" class="version" href="https://github.com/ywdagency/premiere-mcp-bridge" tabindex="0" aria-label="Plugin version" title="Open GitHub"></a>
+          </header>
+          <div class="controls" aria-label="Bridge controls">
+            <div id="connection-control" class="action stop">
+              <button id="toggle-connection" type="button">Stop</button>
+              <span id="connection-label" class="action-face" aria-hidden="true">Stop</span>
+            </div>
+            <div id="reload-control" class="action reload">
+              <button id="reload-bridge" type="button">Reload</button>
+              <span id="reload-label" class="action-face" aria-hidden="true">Reload</span>
+            </div>
+            <div id="folder-control" class="action folder" data-access="missing">
+              <button id="choose-media-folder" type="button" aria-label="Choose a folder for file access" aria-describedby="file-tooltip"></button>
+              <span class="action-face" aria-hidden="true"><span id="folder-label">Files</span></span>
+            </div>
+          </div>
+          <div id="file-tooltip" class="file-tooltip" role="tooltip" aria-hidden="true">
+            <p id="file-tooltip-title" class="tooltip-title"></p>
+            <p id="file-tooltip-folder" class="tooltip-folder"></p>
+            <p id="file-tooltip-help" class="tooltip-help"></p>
+          </div>
+        </section>
+      </section>
+
+      <section id="project-chat" class="project-chat" aria-label="Project chat">
+        <div class="chat-transcript" id="chat-transcript" aria-live="polite" aria-label="Chat history"></div>
+        <div class="chat-composer" id="chat-composer">
+          <div class="chat-input-frame">
+            <textarea id="chat-input" maxlength="3000" aria-label="Message" placeholder="Ask about this project…"></textarea>
+          </div>
+          <div class="control control-send" data-disabled="true" data-mode="idle">
+            <button id="chat-send" type="button" aria-label="Send message" title="Send message" disabled></button>
+            <span class="control-face" aria-hidden="true"><span class="send-arrow">↑</span><span class="stop-square"></span></span>
+          </div>
+        </div>
+        <div class="chat-activity">
+          <p id="chat-activity" role="status" aria-atomic="true"></p>
+          <div class="control control-chat-retry" data-disabled="true" style="display:none">
+            <button id="chat-retry" type="button" disabled>Retry</button>
+            <span class="control-face" aria-hidden="true">Retry</span>
+          </div>
         </div>
       </section>
-      <div class="status-row">
-        <div id="folder-control" class="action folder">
-          <button id="choose-media-folder" type="button" aria-label="Choose a folder for file access" aria-describedby="file-tooltip"></button>
-          <span class="action-face" aria-hidden="true"><img class="folder-icon" src="assets/folder.svg" alt="" width="24" height="24" /><span id="folder-label" class="folder-label">Files</span></span>
-        </div>
-        <section id="bridge-status" class="status-box" aria-label="Bridge status">
-          <div class="status-copy">
-            <p id="status" role="status" aria-live="polite">Starting…</p>
-            <p id="error" class="error" role="alert"></p>
-          </div>
-          <a id="plugin-version" class="version" href="https://github.com/ywdagency/premiere-mcp-bridge" tabindex="0" aria-label="Plugin version" title="Open GitHub"></a>
-        </section>
-      </div>
-      <div id="file-tooltip" class="file-tooltip" role="tooltip" aria-hidden="true">
-        <p id="file-tooltip-title" class="tooltip-title"></p>
-        <p id="file-tooltip-folder" class="tooltip-folder"></p>
-        <p id="file-tooltip-help" class="tooltip-help"></p>
-      </div>
     </main>
     <script src="dist/main.js"></script>
   </body>

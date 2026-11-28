@@ -26,6 +26,7 @@ await build({
 await build({
   entryPoints: [
     'src/bridge-protocol.ts',
+    'src/project-chat.ts',
     'src/command-catalog.ts',
     'src/premiere-inspection.ts',
     'src/clip-inspection.ts',

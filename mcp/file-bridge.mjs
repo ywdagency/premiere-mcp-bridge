@@ -67,7 +67,7 @@ async function checkAncestors(path) {
     );
 }
 
-async function readPrivateJson(path, maximum) {
+export async function readPrivateJson(path, maximum) {
   const before = await lstat(path);
   assertPrivate(before); // Windows has no O_NOFOLLOW: reject links before opening, too.
   const handle = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
@@ -127,7 +127,7 @@ export async function prepareBridge(directory = DEFAULT_BRIDGE_DIR) {
   return { directory: path, marker };
 }
 
-async function atomicWrite(path, value) {
+export async function atomicWrite(path, value) {
   const temporary = `${path}.${randomUUID()}.tmp`;
   const handle = await open(
     temporary,

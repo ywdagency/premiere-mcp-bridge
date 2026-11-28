@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.16 — public preview
+
+Add a macOS project chat to the Premiere panel with a local Codex or Claude Code companion, saved conversations, streaming replies and Stop. Preserve unsent messages during a busy Codex session and retry in place after a confirmed refusal. Keep agent authentication in the installed clients. See [0.4.16 verification](docs/release/candidate-0.4.16.md).
+
 ## 0.4.6 — public preview
 
 Add bounded full-source render batches with durable per-item submission evidence and exact-output completion-event correlation. Expose all 27 documented class-event subscriptions and encoder scalar fields. Correct sequence-backup comparisons to ignore unstable enumeration indices while retaining media, track, timing and speed checks. Preserve folder approval, per-file validation, retained backups and exact-UUID recovery. No implicit queue start, project save or automatic replacement/restoration. Installation and runtime are verified on Premiere 26.5; native CineForm tests failed with codec error 27, and ProRes completion/successful alpha output remain unverified. Windows remains experimental. See the [0.4.6 report](docs/release/candidate-0.4.6.md).

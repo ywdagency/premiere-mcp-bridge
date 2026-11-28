@@ -2,7 +2,7 @@
 
 Since 0.4.0 the panel includes an optional red/green folder-access button. It does not change agent connection: read the existing grant first and never ask for a folder just to connect. The 0.4.0 Node diagnostic reports panelFolderButtonAvailable from the running plugin; older runtimes have no button.
 
-Windows onboarding in v0.4.6 remains experimental. Generators use native Windows node.exe and escaped Windows paths, but no real Windows agent/Premiere session is verified. Follow [Windows installation and testing](windows.md); the earlier native client evidence below remains scoped to macOS. Do not launch the bridge through WSL or change unrelated client entries.
+Windows onboarding in v0.4.16 remains experimental. Generators use native Windows node.exe and escaped Windows paths, but no real Windows agent/Premiere session is verified. Follow [Windows installation and testing](windows.md); the earlier native client evidence below remains scoped to macOS. Do not launch the bridge through WSL or change unrelated client entries.
 
 
 The UXP plugin and the MCP client must run on the same computer and user account. Each client starts `mcp/server.mjs` as a local Node process over stdio. This is not a URL connector for a cloud-only agent. Install the matching reviewed CCX using [CLI onboarding](installation.md); UDT is an optional development alternative. Client configuration alone does not load the plugin.

@@ -2,7 +2,7 @@
   "manifestVersion": 5,
   "id": "com.yeswelldone.premiere-auto-editor",
   "name": "Premiere MCP Bridge",
-  "version": "0.4.6",
+  "version": "0.4.16",
   "main": "index.html",
   "host": {
     "app": "premierepro",
@@ -32,15 +32,15 @@
       },
       "minimumSize": {
         "width": 320,
-        "height": 152
+        "height": 320
       },
       "preferredDockedSize": {
         "width": 360,
-        "height": 200
+        "height": 620
       },
       "preferredFloatingSize": {
         "width": 360,
-        "height": 200
+        "height": 620
       }
     }
   ],

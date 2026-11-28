@@ -1,6 +1,6 @@
 # Install with your AI agent
 
-Install preview 0.4.6 from its exact source tag and matching public CCX/checksum. See [verified scope and limits](docs/release/candidate-0.4.6.md). Folder-button selection is optional for actual file tasks and is never an installation requirement.
+Install preview 0.4.16 from its exact source tag and matching public CCX/checksum. See [verified scope and limits](docs/release/candidate-0.4.16.md). Folder-button selection is optional for actual file tasks and is never an installation requirement.
 
 Give your local agent this repository URL and ask:
 
@@ -12,14 +12,14 @@ This guide is the installation entrypoint for an agent receiving that request. R
 
 The plugin, Node server and client-side MCP process must run on the same computer and user account. Check local terminal/file access and identify the actual client. Browser-only/cloud chat without an appropriate local execution environment can explain installation but cannot start this stdio bridge. Do not invent a hosted URL, expose private IPC over a network or request remote-account credentials.
 
-Check macOS or native Windows, Git, Node.js 22+, Creative Cloud Desktop/UPIA and the intended Premiere installation. Windows is experimental: read [Windows setup and testing](docs/windows.md) before installation, explain that native Windows behavior has not been verified, and begin with read-only checks. The 0.4.6 native reference host is Premiere 26.5 on macOS Apple Silicon; installation, runtime and remembered approval are verified. The partial render pilot does not verify successful ProRes/alpha output or clip replacement/restoration. Earlier bin/editing results retain their versioned scopes; bin rename, populated-bin moves and Undo remain unverified. If a prerequisite is absent, explain the missing normal installation instead of using sudo, untrusted shell installers or bypassing Adobe licensing.
+Check macOS or native Windows, Git, Node.js 22+, Creative Cloud Desktop/UPIA and the intended Premiere installation. Windows is experimental: read [Windows setup and testing](docs/windows.md) before installation, explain that native Windows behavior has not been verified, and begin with read-only checks. The 0.4.16 native reference host is Premiere 26.5 on macOS Apple Silicon. The panel and Codex chat were verified on that host. Earlier render, bin and editing verification retains its [versioned scope](docs/release/README.md). If a prerequisite is absent, explain the missing normal installation instead of using sudo, untrusted shell installers or bypassing Adobe licensing.
 
 ## Get the matching public version
 
 Choose a new folder, preserving existing checkouts and work. For this preview:
 
 ```sh
-git clone --branch v0.4.6 --depth 1 https://github.com/ywdagency/premiere-mcp-bridge.git
+git clone --branch v0.4.16 --depth 1 https://github.com/ywdagency/premiere-mcp-bridge.git
 cd premiere-mcp-bridge
 npm ci
 npm run onboard -- --release
@@ -42,6 +42,8 @@ For non-Codex clients, onboard reports configured:false because it only returns 
 
 The CCX is also a native Adobe installer: the human may verify its checksum, double-click it and confirm in Creative Cloud Desktop. If it was already installed manually, use the matching clone's setup/generator instead of reinstalling without a reason. The CCX installs only the Premiere plugin; it does not install Node or configure every AI client. UXP Developer Tools is optional for development, not required for the CCX route.
 
+To enable the optional in-panel chat, follow [the macOS companion setup](docs/installation.md#enable-project-chat-on-macos).
+
 ## Human actions and first read
 
 Explain the remaining native actions clearly: Adobe may request installation confirmation; enable Premiere Developer Mode; open Window → UXP Plugins → Premiere MCP Bridge; open/trust the clone and reconnect the AI client's MCP process. These confirmations and trust decisions cannot be promised away. Never automate UDT through Accessibility.
@@ -54,7 +56,7 @@ After the panel is open:
 npm run doctor
 ```
 
-Require executing version 0.4.6 and no missing commands. Discover tools in the client's actual MCP connection, then read premiere_get_capabilities and premiere_get_project, and the active sequence if relevant. Inspection-only configuration exposes 21 tools. A null project/sequence is valid. Do not create/import/edit/export/save a project or open a media-folder picker as an installation test.
+Require executing version 0.4.16 and no missing commands. Discover tools in the client's actual MCP connection, then read premiere_get_capabilities and premiere_get_project, and the active sequence if relevant. Inspection-only configuration exposes 21 tools. A null project/sequence is valid. Do not create/import/edit/export/save a project or open a media-folder picker as an installation test.
 
 Finish by reporting the actual version, doctor/first-read result, client configuration location and any remaining human action. If a client needs a new session/reconnect, state that setup is waiting for it. Follow [troubleshooting](docs/troubleshooting.md) rather than claiming success from installer registration alone.
 

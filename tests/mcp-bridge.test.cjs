@@ -200,6 +200,7 @@ async function bundledPanel(t, options = {}) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map(([, id]) => [id, {
     textContent: '', style: {}, attributes: {}, listeners: {},
     setAttribute(name, value) { this.attributes[name] = value; },
+    getAttribute(name) { return this.attributes[name] ?? null; },
     addEventListener(name, listener) { const old = this.listeners[name]; this.listeners[name] = old ? event => { old(event); listener(event); } : listener; },
   }]));
   const document = { getElementById: (id) => elements.get(id) ?? null };
@@ -283,8 +284,8 @@ test('bundled version checks once and opens repository or release only on click/
     await new Promise(setImmediate);
     assert.equal(prevented, 2); assert.equal(opened.length, 2);
     panel.entrypoints.panels.premiereAutoEditorPanel.show(); assert.equal(checks, 1);
-    assert.equal(panel.elements.get('status').textContent, 'Running');
-    assert.equal(panel.elements.get('error').style.display, 'none');
+    assert.equal(panel.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
+    assert.equal(panel.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
     const reloaded = await bundledPanel(t, { saved: panel.saved, fetch: async () => assert.fail('Cached check must survive reload') });
     const cached = await reloaded.bridge.call('get_capabilities');
     assert.equal(cached.updateStatus.source, 'cache');
@@ -310,27 +311,27 @@ test('all panel controls expose hover, press, focus and bounded click feedback w
     b.listeners.blur(); assert.equal(c.attributes['data-focus'], 'false');
   }
   assert.equal(p.pickerCalls(), 0);
-  assert.equal(p.elements.get('status').textContent, 'Running');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   p.elements.get('toggle-connection').listeners.click();
   const c = p.elements.get('connection-control');
   assert.equal(c.attributes['data-clicked'], 'true');
-  assert.equal(p.elements.get('status').textContent, 'Stopped');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
   await delay(220); assert.equal(c.attributes['data-clicked'], 'false');
 });
 
-test('busy panel actions show their work, reject duplicate clicks and restore normal labels', async t => {
+test('busy panel actions report progress and reject duplicate clicks', async t => {
   const p = await bundledPanel(t, { savedMedia: true });
   await p.bridge.call('get_capabilities');
   let restore, calls = 0;
   const original = p.storage.getEntryForPersistentToken;
   p.storage.getEntryForPersistentToken = () => { calls++; return new Promise(resolve => { restore = resolve; }); };
-  const reload = p.elements.get('reload-bridge'), face = p.elements.get('reload-label');
+  const reload = p.elements.get('reload-bridge'), status = p.elements.get('chat-bridge-status-label');
   reload.listeners.click();
-  assert.equal(face.textContent, 'Reloading…'); assert.equal(reload.disabled, true);
+  assert.equal(status.textContent, 'Reloading…'); assert.equal(reload.disabled, true);
   assert.equal(reload.attributes['aria-busy'], 'true');
   reload.listeners.click(); assert.equal(calls, 1);
   restore(p.mediaFolder); await p.bridge.call('get_capabilities');
-  assert.equal(face.textContent, 'Reload'); assert.equal(reload.disabled, false);
+  assert.equal(status.textContent, 'Bridge connected'); assert.equal(reload.disabled, false);
   p.storage.getEntryForPersistentToken = original;
   let choose;
   p.storage.getFolder = () => { calls++; return new Promise(resolve => { choose = resolve; }); };
@@ -358,7 +359,7 @@ test('version link reports browser-opening progress and failure, then permits an
   click(); assert.equal(calls, 2); finish(''); await delay(0);
   assert.equal(version.textContent, 'v' + require('../package.json').version);
   assert.equal(version.attributes['aria-busy'], 'false');
-  assert.equal(p.elements.get('status').textContent, 'Running');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
 });
 
 test('declining a browser launch leaves connection and update state unchanged', async t => {
@@ -368,8 +369,8 @@ test('declining a browser launch leaves connection and update state unchanged', 
   version.listeners.click({ preventDefault() {} }); await new Promise(setImmediate);
   assert.match(version.attributes.title, /Could not open GitHub/);
   assert.equal(version.attributes['data-update'], 'neutral');
-  assert.equal(panel.elements.get('status').textContent, 'Running');
-  assert.equal(panel.elements.get('error').style.display, 'none');
+  assert.equal(panel.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
+  assert.equal(panel.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
 });
 
 test('bundled plugin reports absent and restored file access without opening a picker', async (t) => {
@@ -404,8 +405,8 @@ test('folder button grants explicitly once, updates its status and keeps the bri
   assert.match(button.attributes['aria-label'], /Private fixture folder/);
   assert.equal(button.disabled, false);
   assert.equal(p.saved.get('premiere-mcp-media-folder'), 'saved-media');
-  assert.equal(p.elements.get('status').textContent, 'Running');
-  assert.equal(p.elements.get('error').style.display, 'none');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
+  assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
   assert.equal((await p.bridge.call('get_file_access')).folderButtonAvailable, true);
 });
 
@@ -437,7 +438,7 @@ test('Files tooltip follows hover/focus, reports the current grant and dismisses
   assert.equal(tooltip.attributes['aria-hidden'], 'false');
   button.listeners.blur();
   assert.equal(tooltip.style.display, 'none');
-  assert.equal(p.elements.get('status').textContent, 'Running');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
 });
 
 test('cancelling or failing a replacement keeps the old grant/token and does not hide Running', async t => {
@@ -453,8 +454,8 @@ test('cancelling or failing a replacement keeps the old grant/token and does not
     assert.equal((await p.bridge.call('get_file_access')).granted, true);
     assert.equal(p.saved.get('premiere-mcp-media-folder'), 'saved-media');
     assert.equal(p.elements.get('folder-control').attributes['data-access'], 'granted');
-    assert.equal(p.elements.get('status').textContent, 'Running');
-    assert.equal(p.elements.get('error').style.display, 'none');
+    assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
+    assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
     assert.equal(button.disabled, false);
     assert.doesNotMatch(button.attributes['aria-label'], /Private (picker|token) details/);
   }
@@ -536,17 +537,21 @@ test('Stop blocks transport while preserving the folder approval and Launch reus
   const { bridge, FileBridge, directory, elements, entrypoints, saved, pickerCalls } = await bundledPanel(t);
   assert.equal((await bridge.call('get_capabilities')).writesEnabled, true);
   assert.equal(pickerCalls(), 0, 'Launching must not ask for file access');
-  assert.deepEqual([...elements.keys()], ['connection-control', 'toggle-connection', 'connection-label', 'reload-control', 'reload-bridge', 'reload-label', 'folder-control', 'choose-media-folder', 'folder-label', 'bridge-status', 'status', 'error', 'plugin-version', 'file-tooltip', 'file-tooltip-title', 'file-tooltip-folder', 'file-tooltip-help']);
+  for (const id of ['bridge-menu', 'bridge-settings', 'chat-bridge-status', 'project-chat', 'chat-input',
+    'toggle-connection', 'reload-bridge', 'choose-media-folder', 'chat-bridge-status-label', 'plugin-version'])
+    assert.ok(elements.has(id), id);
+  const manifest = JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8'));
+  assert.equal(manifest.entrypoints.filter(entry => entry.type === 'panel').length, 1);
   assert.equal(elements.get('toggle-connection').textContent, 'Stop');
-  assert.equal(elements.get('status').textContent, 'Running');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   assert.equal(elements.get('plugin-version').textContent, 'v' + JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8')).version);
-  assert.equal(elements.get('error').style.display, 'none');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
   await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
   assert.equal((await bridge.call('get_capabilities')).mediaFolderGranted, true);
   assert.equal(saved.size, 1);
   elements.get('toggle-connection').listeners.click();
   assert.equal(elements.get('toggle-connection').textContent, 'Launch');
-  assert.equal(elements.get('status').textContent, 'Stopped');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
   await assert.rejects(new FileBridge(directory, { timeoutMs: 60, pollMs: 5 }).call('get_project'), { code: 'BRIDGE_TIMEOUT' });
   assert.equal(saved.size, 1);
   elements.get('toggle-connection').listeners.click();
@@ -655,7 +660,7 @@ test('Stop during token restoration cannot revive transport; the next Launch can
   p.entrypoints.commands.disconnectReadOnlyMcp();
   resolve(p.mediaFolder);
   await delay(0);
-  assert.equal(p.elements.get('status').textContent, 'Stopped');
+  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
   assert.equal(p.saved.size, 1);
   p.storage.getEntryForPersistentToken = async () => p.mediaFolder;
   await p.entrypoints.commands.connectReadOnlyMcp();
@@ -686,11 +691,11 @@ test('invalid paths do not open a picker; picker cancellation/failure leaves tra
   assert.equal(pickerCalls(), 0);
   storage.getFolder = async () => null;
   await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(elements.get('error').style.display, 'none');
-  assert.equal(elements.get('status').textContent, 'Running');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   storage.getFolder = async () => { throw new Error('Private native details'); };
   await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(elements.get('error').style.display, 'none');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
   assert.match(elements.get('choose-media-folder').attributes['aria-label'], /Folder selection failed/);
   const c = await bridge.call('get_capabilities');
   assert.equal(c.mediaFolderGranted, false);
@@ -750,23 +755,22 @@ test('Reload restores transport after storage failure and enables editing only w
   storage.getDataFolder = () => new Promise(resolve => { finish = resolve; });
   const reloading = entrypoints.commands.reloadBridge();
   await delay(0);
-  assert.equal(elements.get('status').textContent, 'Reloading…');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Reloading…');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'pending');
   assert.equal(elements.get('reload-bridge').disabled, true);
   const data = await getDataFolder();
   finish({ ...data, getEntries: async () => [] });
   await reloading;
-  assert.equal(elements.get('status').textContent, 'Waiting for agent');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Waiting for agent');
   assert.equal(elements.get('reload-bridge').disabled, false);
   storage.getDataFolder = async () => { throw new Error('Private storage diagnostics'); };
   await entrypoints.commands.reloadBridge();
-  assert.equal(elements.get('error').textContent, 'Connection unavailable. Press Reload.');
-  assert.equal(elements.get('status').style.display, 'none');
-  assert.equal(elements.get('bridge-status').attributes['data-state'], 'error');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Connection unavailable. Press Reload.');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'offline');
   storage.getDataFolder = getDataFolder;
   await entrypoints.commands.reloadBridge();
-  assert.equal(elements.get('error').style.display, 'none');
-  assert.equal(elements.get('status').style.display, 'block');
-  assert.equal(elements.get('status').textContent, 'Running');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   assert.equal((await bridge.call('get_capabilities')).writesEnabled, true);
   entrypoints.commands.disconnectReadOnlyMcp();
   await entrypoints.commands.reloadBridge();
@@ -813,7 +817,8 @@ test('a late storage failure cannot show an error after Stop', async (t) => {
   fail(new Error('Private storage diagnostics'));
   await connecting;
   assert.equal(elements.get('toggle-connection').textContent, 'Launch');
-  assert.equal(elements.get('error').style.display, 'none');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'offline');
+  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
 });
 
 test('expired remembered access stays quiet until a file request requires a fresh grant', async (t) => {
@@ -822,7 +827,7 @@ test('expired remembered access stays quiet until a file request requires a fres
   const c = await bridge.call('get_capabilities');
   assert.equal(c.writesEnabled, true);
   assert.equal(c.mediaFolderGranted, false);
-  assert.equal(elements.get('error').style.display, 'none');
+  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
   assert.equal(saved.size, 1);
   assert.equal(pickerCalls(), 0);
   await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });

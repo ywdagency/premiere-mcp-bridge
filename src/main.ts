@@ -6,6 +6,7 @@ import { PremiereApi } from './api-runtime';
 import { PremiereControl } from './premiere-control';
 import { PLUGIN_VERSION } from './identity';
 import { describeFileAccess } from './file-access';
+import { ProjectChatPanel, ChatFolder } from './project-chat';
 import { UpdateChecker } from './updates';
 
 declare function require(name: string): any;
@@ -30,6 +31,7 @@ let restarting = false;
 let activityText = 'Starting…';
 let wired = false;
 let connectionError = '';
+let chatNotice = '';
 let mediaError = '';
 let accessGeneration = 0;
 let mediaRequest: Promise<void> | undefined;
@@ -45,9 +47,40 @@ const updates = new UpdateChecker({
   installedVersion: PLUGIN_VERSION, hostVersion: host.version, storage: updateStorage,
   fetcher: typeof fetch === 'function' ? fetch : undefined, onChange: render,
 });
+const projectChat = new ProjectChatPanel(
+  async () => (await (await fs.getDataFolder()).getEntries()).find(
+    (entry: { name: string; isFolder?: boolean }) => entry.name === 'mcp-bridge' && entry.isFolder,
+  ) as ChatFolder | undefined,
+  async () => {
+    const project = await ppro.Project.getActiveProject();
+    if (!project?.path) return undefined;
+    const sequence = await project.getActiveSequence();
+    return { id: project.guid.toString(), path: project.path, name: project.name, sequence: sequence?.name };
+  },
+  () => connected && connectionEnabled,
+  () => auto.session,
+  notice => {
+    if (notice === chatNotice) return;
+    chatNotice = notice;
+    renderBridgeStatus();
+  },
+);
 let openingVersion = false;
 let versionOpenFailed = false;
 const feedbackCleanup: Array<() => void> = [];
+
+function renderBridgeStatus(): void {
+  const strip = document.getElementById('chat-bridge-status');
+  const label = document.getElementById('chat-bridge-status-label');
+  if (!strip || !label) return;
+  const state = !connectionEnabled || connectionError ? 'offline'
+    : restarting || !connected || chatNotice ? 'pending' : 'connected';
+  const text = !connectionEnabled ? 'Bridge stopped'
+    : connectionError || (restarting ? activityText : !connected ? 'Waiting for agent'
+      : chatNotice ? 'Bridge connected. ' + chatNotice : 'Bridge connected');
+  if (strip.getAttribute('data-state') !== state) strip.setAttribute('data-state', state);
+  if (label.textContent !== text) label.textContent = text;
+}
 
 function render(): void {
   const connection = document.getElementById('toggle-connection');
@@ -56,21 +89,17 @@ function render(): void {
     const label = document.getElementById('connection-label');
     if (label) label.textContent = connection.textContent;
     const control = document.getElementById('connection-control');
-    if (control) control.className = connectionEnabled ? 'action' : 'action launch';
+    if (control) control.className = connectionEnabled ? 'action stop' : 'action launch';
     const hint = connectionEnabled ? 'Pause the agent connection. Folder access stays saved.' : 'Resume the agent connection.';
     connection.setAttribute('title', hint);
     connection.setAttribute('aria-label', `${connection.textContent}. ${hint}`);
   }
   const reload = document.getElementById('reload-bridge') as HTMLButtonElement | null;
-  const reloadText = restarting ? activityText : 'Reload';
   if (reload) {
     reload.disabled = restarting;
-    reload.textContent = reloadText;
     reload.setAttribute('aria-busy', String(restarting));
     reload.setAttribute('title', 'Restart the bridge connection. Premiere stays open.');
   }
-  const reloadLabel = document.getElementById('reload-label');
-  if (reloadLabel) reloadLabel.textContent = reloadText;
   const reloadControl = document.getElementById('reload-control');
   if (reloadControl) reloadControl.className = restarting ? 'action reload disabled' : 'action reload';
   const folderControl = document.getElementById('folder-control');
@@ -112,13 +141,7 @@ function render(): void {
   if (tooltipHelp) tooltipHelp.textContent = choosingMedia ? 'Finish or cancel the Adobe folder dialog.'
     : mediaError || (mediaFolder ? 'Click to choose another folder.'
       : 'Choose a folder for import and file output. Timeline tools remain available.');
-  const message = connectionError;
-  const state = !connectionEnabled ? 'Stopped' : restarting ? activityText : connected ? 'Running' : 'Waiting for agent';
-  const status = document.getElementById('status');
-  if (status) {
-    status.textContent = state;
-    status.style.display = message ? 'none' : 'block';
-  }
+  renderBridgeStatus();
   const version = document.getElementById('plugin-version');
   if (version) {
     const indicator = updates.indicator;
@@ -130,12 +153,6 @@ function render(): void {
     const versionHint = versionOpenFailed ? 'Could not open GitHub. Click to try again.' : indicator.title;
     version.setAttribute('title', versionHint);
     version.setAttribute('aria-label', `Plugin version ${PLUGIN_VERSION}. ${versionHint}`);
-  }
-  document.getElementById('bridge-status')?.setAttribute('data-state', message ? 'error' : state);
-  const error = document.getElementById('error');
-  if (error) {
-    error.textContent = message;
-    error.style.display = message ? 'block' : 'none';
   }
 }
 function report(_message: string, failed = false): void {
@@ -403,6 +420,7 @@ function wire(): void {
     return;
   }
   wired = true;
+  if (typeof document.createElement === 'function') projectChat.start();
   wireAction('toggle-connection', 'connection-control', () => {
     if (connectionEnabled) disconnect();
     else void connect();
@@ -417,6 +435,13 @@ function wire(): void {
   folderButton?.addEventListener('blur', () => { folderFocus = false; render(); });
   folderButton?.addEventListener('keydown', event => {
     if (event.key === 'Escape') { folderHover = false; folderFocus = false; render(); }
+  });
+  const bridgeStatus = document.getElementById('chat-bridge-status');
+  const enableBridgeTooltip = () => bridgeStatus?.setAttribute('data-dismissed', 'false');
+  bridgeStatus?.addEventListener('mouseenter', enableBridgeTooltip);
+  bridgeStatus?.addEventListener('focus', enableBridgeTooltip);
+  bridgeStatus?.addEventListener('keydown', event => {
+    if (event.key === 'Escape') bridgeStatus.setAttribute('data-dismissed', 'true');
   });
   const version = document.getElementById('plugin-version');
   const versionFeedback = wireFeedback(version, version, () => !openingVersion);
@@ -499,6 +524,7 @@ entrypoints.setup({
     destroy() {
       feedbackCleanup.forEach(cleanup => cleanup());
       updates.stop();
+      projectChat.stop();
       accessGeneration++;
       connectionEnabled = false;
       connected = false;

@@ -7,6 +7,7 @@ export class AutoConnection {
   private enabled = false;
   private connected = false;
   private pending?: Promise<void>;
+  readonly session = Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
   constructor(private readonly getDataFolder: () => Promise<DataFolder>, private readonly bridge: UxpBridge,
     private readonly host: { name: string; version: string },
     private readonly ready: (connected: boolean, message: string, failed?: boolean) => void) {}
@@ -32,7 +33,7 @@ export class AutoConnection {
       if (!this.enabled || epoch !== this.epoch) return;
       const marker = await data.createFile('mcp-host.tmp', { overwrite: true });
       await marker.write(JSON.stringify({ pluginId: PLUGIN_ID, pluginVersion: PLUGIN_VERSION, protocolVersion: 1,
-        host: this.host, heartbeatAt: Date.now() }));
+        host: this.host, heartbeatAt: Date.now(), session: this.session }));
       if (!this.enabled || epoch !== this.epoch) return;
       await data.renameEntry(marker, 'mcp-host.json', { overwrite: true });
       if (!this.connected) {
