@@ -1,4 +1,5 @@
 import { MARKER_FILE, parseMarker, utf8ByteLength, UUID_PATTERN } from './bridge-protocol';
+import { renderChatMarkdown } from './chat-markdown';
 import type { UxpFolder } from './uxp-bridge';
 
 export const CHAT_VIEW = 'project-chat-view.json';
@@ -639,8 +640,9 @@ export class ProjectChatPanel {
         (old.text === messages[i].text || (i === oldMessages.length - 1 && old.role === 'assistant')));
     let lastBody = keep ? previous?.lastBody : undefined;
     if (keep) {
+      const oldLast = oldMessages[oldMessages.length - 1];
       const text = messages[oldMessages.length - 1].text;
-      if (lastBody && lastBody.textContent !== text) lastBody.textContent = text;
+      if (lastBody && oldLast.text !== text) renderChatMarkdown(lastBody, text);
     } else {
       transcript.textContent = '';
       if (!messages.length) {
@@ -660,12 +662,19 @@ export class ProjectChatPanel {
       row.className = 'chat-message chat-message-' + message.role;
       if (message.role === 'assistant') {
         const name = document.createElement('strong');
+        name.className = 'chat-message-author';
         name.textContent = CHAT_AGENTS[view?.agent ?? 'codex'];
         name.dataset.agent = view?.agent ?? 'codex';
         row.appendChild(name);
       }
-      lastBody = document.createElement('p');
-      lastBody.textContent = message.text;
+      if (message.role === 'assistant') {
+        lastBody = document.createElement('div');
+        lastBody.className = 'chat-markdown';
+        renderChatMarkdown(lastBody, message.text);
+      } else {
+        lastBody = document.createElement('p');
+        lastBody.textContent = message.text;
+      }
       row.appendChild(lastBody);
       transcript.appendChild(row);
     }

@@ -528,3 +528,55 @@ test('the transcript preserves messages and excludes service placeholders and ol
   assert.equal(conversationText({role: 'assistant', text: 'Partial answer', status: 'interrupted', contextClips: 12}), 'Partial answer');
   assert.equal(conversationText({role: 'system', text: 'Waiting for Premiere…'}), '');
 });
+
+test('assistant Markdown renders in restored and growing chat messages without activating embedded content', t => {
+  const { ProjectChatPanel } = require('../build/lib/project-chat.cjs');
+  function node(tag, value = '') {
+    return {
+      tag, value, children: [], dataset: {}, scrollTop: 0, scrollHeight: 100, clientHeight: 100,
+      get textContent() { return this.value + this.children.map(child => child.textContent).join(''); },
+      set textContent(text) { this.value = text; this.children = []; },
+      appendChild(child) {
+        if (child.tag === 'fragment') this.children.push(...child.children);
+        else this.children.push(child);
+        return child;
+      },
+      setAttribute() {},
+    };
+  }
+  const original = globalThis.document;
+  globalThis.document = {
+    createElement: tag => node(tag),
+    createTextNode: text => node('#text', text),
+    createDocumentFragment: () => node('fragment'),
+  };
+  t.after(() => { globalThis.document = original; });
+  const panel = new ProjectChatPanel(async () => null, async () => null, () => false, () => '', () => {});
+  const transcript = node('div');
+  panel.element = () => transcript;
+  const messages = [
+    { role: 'user', text: '**literal** and `code`' },
+    { role: 'assistant', text: 'На **рабочей копии** эффект `Mosaic`.\n\nПроверка началась **' },
+  ];
+  const view = { agent: 'codex', selected: 'chat', messages };
+  panel.renderTranscript(view);
+  const [user, assistant] = transcript.children;
+  const [author, body] = assistant.children;
+  assert.equal(user.textContent, messages[0].text);
+  assert.equal(author.className, 'chat-message-author');
+  assert.equal(body.children[0].children.find(child => child.tag === 'strong').textContent, 'рабочей копии');
+  assert.equal(body.children[0].children.find(child => child.tag === 'code').textContent, 'Mosaic');
+  messages[1].text = 'На **рабочей копии** эффект `Mosaic`.\n\nПроверка началась **успешно**\n\n' +
+    '- A\n- B\n\n```js\nconst a = "<test>";\n```\n\n' +
+    '<script>alert(1)</script>\n\n[ссылка](https://example.com/) ![alt](https://example.com/image.png)';
+  panel.renderTranscript(view);
+  assert.equal(transcript.children[1], assistant);
+  assert.equal(assistant.children[1], body);
+  assert.equal(body.children[1].children.find(child => child.tag === 'strong').textContent, 'успешно');
+  assert.equal(body.children.find(child => child.tag === 'ul').children.length, 2);
+  assert.equal(body.children.find(child => child.tag === 'pre').textContent, 'const a = "<test>";');
+  const tags = current => [current.tag, ...current.children.flatMap(tags)];
+  assert.ok(!tags(body).some(tag => ['script', 'img', 'a'].includes(tag)));
+  assert.match(body.textContent, /<script>alert\(1\)<\/script>/);
+  assert.match(body.textContent, /ссылка \(https:\/\/example\.com\/\) alt/);
+});
