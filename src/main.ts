@@ -41,10 +41,10 @@ let folderFocus = false;
 const MEDIA_TOKEN = 'premiere-mcp-media-folder';
 const mediaExtension =
   /\.(mp4|mov|mxf|avi|mkv|webm|mp3|wav|aif|aiff|flac|m4a|aac|jpg|jpeg|png|tif|tiff|webp|bmp|psd)$/i;
-let updateStorage: Storage | undefined;
-try { if (typeof localStorage !== 'undefined') updateStorage = localStorage; } catch { /* Optional update cache. */ }
+let localPreferences: Storage | undefined;
+try { if (typeof localStorage !== 'undefined') localPreferences = localStorage; } catch { /* Optional storage. */ }
 const updates = new UpdateChecker({
-  installedVersion: PLUGIN_VERSION, hostVersion: host.version, storage: updateStorage,
+  installedVersion: PLUGIN_VERSION, hostVersion: host.version, storage: localPreferences,
   fetcher: typeof fetch === 'function' ? fetch : undefined, onChange: render,
 });
 const projectChat = new ProjectChatPanel(
@@ -64,6 +64,7 @@ const projectChat = new ProjectChatPanel(
     chatNotice = notice;
     renderBridgeStatus();
   },
+  localPreferences,
 );
 let openingVersion = false;
 let versionOpenFailed = false;

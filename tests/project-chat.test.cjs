@@ -6,7 +6,7 @@ const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { setTimeout: delay } = require('node:timers/promises');
 const { AutoConnection, UxpBridge } = require('../build/lib/runtime.cjs');
-const { CHAT_VIEW, CHAT_VIEW_LIMIT, composerHeight, conversationText, parseChatRequest, retryableMessage, sameChatScope } = require('../build/lib/project-chat.cjs');
+const { CHAT_VIEW, CHAT_VIEW_LIMIT, composerHeight, conversationText, isChatSendShortcut, parseChatRequest, retryableMessage, sameChatScope } = require('../build/lib/project-chat.cjs');
 const { folderAdapter, hostFixture } = require('./helpers/bridge-fixture.cjs');
 
 async function until(check) {
@@ -17,6 +17,20 @@ async function until(check) {
   }
   assert.fail('Project chat condition did not arrive.');
 }
+
+test('chat send shortcuts respect the preference and leave multiline and IME composition alone', () => {
+  const enter = { key: 'Enter' };
+  assert.equal(isChatSendShortcut(enter, true), true);
+  assert.equal(isChatSendShortcut(enter, false), false);
+  for (const mode of [false, true]) {
+    assert.equal(isChatSendShortcut({ ...enter, metaKey: true }, mode), true);
+    assert.equal(isChatSendShortcut({ ...enter, ctrlKey: true }, mode), true);
+    for (const provided of [{ shiftKey: true }, { altKey: true }, { isComposing: true },
+      { keyCode: 229 }, { defaultPrevented: true }, { key: 'Tab' }]) {
+      assert.equal(isChatSendShortcut({ ...enter, metaKey: true, ...provided }, mode), false);
+    }
+  }
+});
 
 test('chat validation binds requests to a project path, bridge and plugin session', () => {
   const now = Date.now(), id = randomUUID(), bridge = randomUUID();
@@ -139,7 +153,28 @@ test('filesystem chat IPC restores the selected conversation and isolates same-G
   const unconnected = await send(original, 'choose-agent', { agent: 'claude', scope: undefined });
   assert.equal(unconnected.receipt.error, 'Connect the agent first.');
   assert.equal(unconnected.preferences.agent, 'codex');
-  const accepted = await send(original, 'send', { text: 'What is on the timeline?' });
+  let idleReadStarted, releaseIdleRead;
+  const idleReadEntered = new Promise(resolve => { idleReadStarted = resolve; });
+  const holdIdleRead = new Promise(resolve => { releaseIdleRead = resolve; });
+  host.getActiveProject = async () => {
+    idleReadStarted();
+    await holdIdleRead;
+    return getActiveProject();
+  };
+  let accepted;
+  try {
+    await idleReadEntered;
+    accepted = await Promise.race([
+      send(original, 'send', { text: 'What is on the timeline?' }),
+      delay(900).then(() => assert.fail('Send waited for the stalled Premiere project read.')),
+    ]);
+    const saved = JSON.parse(await readFile(join(stateDir, 'history.json'), 'utf8'));
+    assert.equal(Object.values(saved.projects)[0].chats[0].messages[0].requestId, accepted.receipt.id);
+    assert.equal(provider.runs.length, 0, 'The prompt is durable while context is still unavailable.');
+  } finally {
+    host.getActiveProject = getActiveProject;
+    releaseIdleRead();
+  }
   assert.ok(['preparing-reply', 'reading-project'].includes(accepted.replyPhase));
   await snapshotEntered;
   await delay(1500);
@@ -252,6 +287,41 @@ test('filesystem chat IPC restores the selected conversation and isolates same-G
   assert.equal(recovered.messages.filter(m => m.requestId === conflict.receipt.id).length, 1);
   assert.equal(retryableMessage(recovered.messages), undefined);
   assert.match(provider.runs.at(-1).input, /^Keep this message\./);
+
+  let switchingReadStarted, releaseSwitchingRead;
+  const switchingReadEntered = new Promise(resolve => { switchingReadStarted = resolve; });
+  const holdSwitchingRead = new Promise(resolve => { releaseSwitchingRead = resolve; });
+  let dispatchedToProvider = false;
+  provider.run = async ({ prepareInput, signal }) => {
+    await prepareInput();
+    if (signal.aborted) return 'interrupted';
+    dispatchedToProvider = true;
+    return 'complete';
+  };
+  host.getActiveProject = async () => {
+    switchingReadStarted();
+    await holdSwitchingRead;
+    return getActiveProject();
+  };
+  let beforeSwitch;
+  try {
+    await switchingReadEntered;
+    beforeSwitch = await Promise.race([
+      send(recovered, 'send', { chatId: recovered.selected, text: 'Keep this in the original project.' }),
+      delay(900).then(() => assert.fail('Send waited for the project check during the switch.')),
+    ]);
+    project.path = copyPath;
+  } finally {
+    host.getActiveProject = getActiveProject;
+    releaseSwitchingRead();
+  }
+  const switched = await waitFor(x => x.scope.path === copyPath);
+  assert.deepEqual(switched.messages, []);
+  project.path = originalPath;
+  const originalAgain = await waitFor(x => x.scope.path === originalPath && !x.busy);
+  assert.equal(originalAgain.messages.at(-2)?.requestId, beforeSwitch.receipt.id);
+  assert.ok(['failed', 'interrupted'].includes(originalAgain.messages.at(-1)?.status));
+  assert.equal(dispatchedToProvider, false);
 });
 
 test('Codex retries only a definitive same-thread resume lock and sends one fresh turn', {

@@ -9,6 +9,7 @@ import { prepareProjectOperation, ProjectOperation, PROJECT_OPERATION_MEMBERS } 
 import { getProjectItems, organizeProject } from './project-organization';
 import { RenderBatches, PreparedRender } from './render-batches';
 import type { UxpFolder } from './uxp-bridge';
+import { transcriptPage } from './transcript-inspection';
 export interface ApiHost {
   module: Record<string, any>;
   version: string;
@@ -655,7 +656,9 @@ export class PremiereApi {
     return {
       readOnly: true,
       memberId: p.member.id,
-      value: await this.encode(
+      value: args.view === 'transcriptSegments' || args.view === 'transcriptWords'
+        ? transcriptPage(value, args.view === 'transcriptWords', args.offset ?? 0, args.limit ?? 20)
+        : await this.encode(
         value,
         result,
         p.scope,

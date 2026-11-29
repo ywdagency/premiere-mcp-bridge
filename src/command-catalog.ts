@@ -152,6 +152,8 @@ export const COMMANDS = {
       ...memberFields,
       offset: { type: 'integer', max: 10000000 },
       limit: { type: 'integer', min: 1, max: 50 },
+      view: { type: 'string', enum: ['transcriptSegments', 'transcriptWords'],
+        description: 'For Transcript.exportToJSON only, page through timestamped rows instead of raw JSON characters.' },
     },
     description:
       'Invoke one documented allowlisted getter/property/pure factory/constant. Use api_describe first. Parameters are named; native objects use {$ref:handleId}, enum constants use {$enum:memberId}. Arrays and long strings are paged. No native mutations.',

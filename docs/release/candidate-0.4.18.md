@@ -1,0 +1,15 @@
+# Premiere MCP Bridge 0.4.18 local candidate
+
+The embedded Codex chat can inspect the current saved project, page through its sequences and Project panel items, and read the active sequence’s video and audio clips. It can read existing Premiere transcript segments and word timing for an audio clip. Each turn is bound to the current project and active sequence. Project inspection also works when there is no active sequence.
+
+For an explicit edit request, the companion can retain a verified BACKUP and create a separate WORK. It can inspect a track on WORK and move or trim individual clips there using exact locators. The range-cut tool supports up to six disjoint, frame-aligned intervals on a single synchronized forward 1× video/audio pair without transitions or caption tracks. It verifies retained source timing and leaves the project unsaved.
+
+Local verification passed 274 automated tests. The installed panel retained its existing Codex conversation across the companion update. In Premiere, that conversation read exact word timing and applied two disjoint cuts totalling five frames on a test working copy. An independent native read verified three contiguous retained segments on both tracks and identical original and backup timing. Full speech cleanup and other timeline layouts remain unverified.
+
+The first capability check covered project metadata, paged sequences and Project panel items, video inspection, and a one-frame move on an audio track in WORK. Native readback confirmed the video, input sequence and backup matched their source timing.
+
+A plain-language test supplied a gap duration and word margins without supplying edit timecodes. Codex found the first matching gap by paging the source transcript and removed 84 frames from the working copy. Independent readback verified the word margins, matching video and audio cuts, and the input and backup timing. The local companion update needed no Premiere restart.
+
+The expanded chat connector shares registration with the standalone server. It includes all 44 native commands, three reference tools, the API resource catalog, and seven chat-specific conveniences. It binds native operations to the current project and plugin session, keeps retained sequence backups protected, and uses the existing file broker, native edit eligibility and operation receipts. A matching job from an explicit project transition can still be polled from the originating chat. Adobe’s installed Premiere API determines the available effect, caption, import and export operations. Caption commands in the pinned catalog cover track inspection, rename and mute.
+
+Native validation in Premiere 26.5 used the existing panel conversation. Codex resolved the documented effect and marker APIs and applied both in a single transaction on WORK. Independent readback confirmed the effect, the marker frame, the clip timing and the matching original and backup. The same scoped connector also completed a Final Cut Pro XML export of WORK to a temporary file inside the already granted folder. Import entry-point availability was probed without importing media into the project.

@@ -94,6 +94,15 @@ export function retryableMessage(messages: ChatMessage[]): ChatMessage | undefin
 const MIN_COMPOSER_HEIGHT = 32;
 const MAX_COMPOSER_HEIGHT = 152;
 const COMPOSER_LINE_HEIGHT = 18;
+const ENTER_TO_SEND_KEY = 'premiere-mcp-chat-enter-to-send';
+
+export function isChatSendShortcut(event: Pick<KeyboardEvent,
+  'key' | 'keyCode' | 'defaultPrevented' | 'isComposing' | 'altKey' | 'shiftKey' | 'metaKey' | 'ctrlKey'>,
+  enterToSend: boolean): boolean {
+  if (event.key !== 'Enter' || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+    event.shiftKey || event.altKey) return false;
+  return event.metaKey || event.ctrlKey || enterToSend;
+}
 
 export function composerHeight(text: string, width: number, measured: number): number {
   const lines = text.split('\n');
@@ -154,6 +163,7 @@ export class ProjectChatPanel {
   private error = '';
   private bridgeId?: string;
   private session?: string;
+  private enterToSend = true;
   private readonly element = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 
   constructor(
@@ -162,6 +172,7 @@ export class ProjectChatPanel {
     private readonly connected: () => boolean,
     private readonly hostSession: () => string,
     private readonly reportNotice: (notice: string) => void,
+    private readonly preferences?: Pick<Storage, 'getItem' | 'setItem'>,
   ) {}
 
   start(): void {
@@ -191,18 +202,30 @@ export class ProjectChatPanel {
       if (this.settingsOpen) this.showSettings(false);
       if (this.view?.messages.length) void this.action('new');
     });
-    this.wireControl('chat-send', () => void this.submit());
+    const input = this.element<HTMLTextAreaElement>('chat-input');
+    const sendButton = this.element<HTMLButtonElement>('chat-send');
+    this.bindControl(sendButton, () => void this.submit());
+    sendButton.parentElement?.addEventListener('mousedown', (event: MouseEvent) => {
+      if (event.button === 0 && document.activeElement === input && !sendButton.disabled)
+        event.preventDefault();
+    });
+    const sendOnEnter = this.element<HTMLButtonElement>('chat-enter-to-send');
+    try { this.enterToSend = this.preferences?.getItem(ENTER_TO_SEND_KEY) !== 'false'; } catch { /* Optional storage. */ }
+    this.renderKeyboardPreference();
+    sendOnEnter.addEventListener('click', () => {
+      this.enterToSend = !this.enterToSend;
+      try { this.preferences?.setItem(ENTER_TO_SEND_KEY, String(this.enterToSend)); } catch { /* Keep the session choice. */ }
+      this.renderKeyboardPreference();
+    });
     this.wireControl('chat-retry', () => {
       const prompt = this.view?.agent === 'codex' ? retryableMessage(this.view.messages) : undefined;
       if (prompt) void this.action('retry', undefined, undefined, undefined, prompt.requestId);
     });
-    const input = this.element<HTMLTextAreaElement>('chat-input');
     input.addEventListener('input', () => this.controls());
     input.addEventListener('keydown', (event: KeyboardEvent) => {
-      if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && !this.view?.busy) {
-        event.preventDefault();
-        void this.submit();
-      }
+      if (!isChatSendShortcut(event, this.enterToSend)) return;
+      event.preventDefault();
+      if (!event.repeat && !this.view?.busy) void this.submit();
     });
     this.element('project-chat').addEventListener('click', () => this.closeHistory());
     this.element('chat-title').parentElement?.parentElement?.addEventListener('keydown', (event: KeyboardEvent) => {
@@ -233,6 +256,16 @@ export class ProjectChatPanel {
     control?.addEventListener('click', activate);
     button.addEventListener('focus', () => control?.setAttribute('data-focus', 'true'));
     button.addEventListener('blur', () => control?.setAttribute('data-focus', 'false'));
+  }
+
+  private renderKeyboardPreference(): void {
+    const platform = globalThis.navigator?.platform ?? '';
+    const shortcut = /Mac/i.test(platform) ? '⌘Enter' : /Win/i.test(platform) ? 'Ctrl+Enter' : '⌘/Ctrl+Enter';
+    this.element('chat-enter-to-send').setAttribute('aria-checked', String(this.enterToSend));
+    this.element('chat-enter-help').textContent = this.enterToSend
+      ? 'Shift+Enter adds a line.' : 'Enter adds a line. ' + shortcut + ' sends.';
+    this.element('chat-send').setAttribute('aria-keyshortcuts', this.enterToSend
+      ? 'Enter Meta+Enter Control+Enter' : 'Meta+Enter Control+Enter');
   }
 
   private setControl(id: string, disabled: boolean, label?: string): HTMLButtonElement {
@@ -466,7 +499,10 @@ export class ProjectChatPanel {
   private async submit(): Promise<void> {
     const input = this.element<HTMLTextAreaElement>('chat-input');
     if (this.view?.busy) await this.action('stop');
-    else if (input.value.trim()) await this.action('send', undefined, input.value.trim());
+    else if (input.value.trim() && !this.element<HTMLButtonElement>('chat-send').disabled) {
+      if (document.activeElement !== input) input.focus({ preventScroll: true });
+      await this.action('send', undefined, input.value.trim());
+    }
   }
 
   private async action(action: ChatRequest['action'], chatId = this.view?.selected ?? undefined, text?: string,

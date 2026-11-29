@@ -1,6 +1,6 @@
 # Premiere MCP Bridge
 
-**Windows support is experimental in v0.4.16.** Platform fixtures pass on macOS; native Windows installation and Premiere behavior are not verified. [Help test Windows](docs/windows.md).
+**Windows support is experimental in v0.4.18.** Platform fixtures pass on macOS; native Windows installation and Premiere behavior are not verified. [Help test Windows](docs/windows.md).
 
 **Give your AI agent a documented connection to Adobe Premiere.** Inspect timelines, work on sequence copies and build creative tools through local MCP—using the agent you choose.
 
@@ -8,9 +8,9 @@ MIT-licensed bridge built by **YWD Agency** for editors, creative technologists 
 
 [User guide](docs/user-guide.md) · [Agent workflows](docs/agent-workflows.md) · [Client setup](docs/clients.md) · [Tools](docs/commands.md) · [Native API](docs/native-api.md) · [Troubleshooting](docs/troubleshooting.md) · [Documentation index](INDEX.md)
 
-**Free, MIT-licensed preview 0.4.16.** Chat with a local Codex or Claude Code client in the Premiere panel on macOS. Each saved project restores its selected conversation. Codex replies stream in the panel, and Stop retains partial text. If another client holds the Codex session, the companion waits and can retry the saved message in place. Node.js 22+ and Premiere 25.6+ are required. Download the [0.4.16 installer and checksum](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.16).
+**Free, MIT-licensed preview 0.4.18.** Chat with a local Codex or Claude Code client in the Premiere panel on macOS. Each saved project restores its selected conversation. Codex can use the full supported bridge toolset inside the panel, read existing transcripts and edit verified sequence copies. Replies stream in the panel, and Stop retains partial text. If another client holds the Codex session, the companion waits and can retry the saved message in place. Node.js 22+ and Premiere 25.6+ are required. Download the [0.4.18 installer and checksum](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18).
 
-The Codex chat was verified on macOS Apple Silicon with Premiere 26.5. Claude Code requires explicit connection in Settings. See [chat setup](docs/installation.md#enable-project-chat-on-macos), [0.4.16 verification](docs/release/candidate-0.4.16.md) and [prior render coverage](docs/release/candidate-0.4.6.md).
+The Codex chat was verified on macOS Apple Silicon with Premiere 26.5. Claude Code requires explicit connection in Settings. See [chat setup](docs/installation.md#enable-project-chat-on-macos), [0.4.18 verification](docs/release/candidate-0.4.18.md) and [prior render coverage](docs/release/candidate-0.4.6.md).
 
 ## Easiest start: ask your agent
 
@@ -18,16 +18,16 @@ Paste this into a local Codex, Claude Code or another agent with terminal/file a
 
 > Study https://github.com/ywdagency/premiere-mcp-bridge and help me install Premiere MCP Bridge and connect it to this agent. Follow the repository's installation instructions, start in read-only mode, and do not change my edit during setup.
 
-The agent should begin with [INSTALL.md](INSTALL.md) and [AGENTS.md](AGENTS.md), use the published v0.4.16 source/installer, and guide you through Adobe confirmation, opening the panel, client trust and reconnecting. A browser-only/cloud chat without local computer access can explain the steps but cannot start this local bridge. Claude Desktop is also supported through the documented configuration merge.
+The agent should begin with [INSTALL.md](INSTALL.md) and [AGENTS.md](AGENTS.md), use the published v0.4.18 source/installer, and guide you through Adobe confirmation, opening the panel, client trust and reconnecting. A browser-only/cloud chat without local computer access can explain the steps but cannot start this local bridge. Claude Desktop is also supported through the documented configuration merge.
 
-Prefer to install the plugin yourself? Download the [CCX and SHA-256](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.16), verify the checksum, then double-click the CCX and confirm in Adobe Creative Cloud Desktop. The CCX installs the Premiere plugin; the local MCP server/client still needs the agent-led or [CLI setup](docs/installation.md). You do not need UXP Developer Tools for this route.
+Prefer to install the plugin yourself? Download the [CCX and SHA-256](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18), verify the checksum, then double-click the CCX and confirm in Adobe Creative Cloud Desktop. The CCX installs the Premiere plugin; the local MCP server/client still needs the agent-led or [CLI setup](docs/installation.md). You do not need UXP Developer Tools for this route.
 
 ## Update with your existing agent
 
 Already connected? Copy this request into the local agent you use with Premiere:
 
 ```text
-Study https://github.com/ywdagency/premiere-mcp-bridge and update both the Premiere plugin and the local MCP server to preview v0.4.16, following INSTALL.md and docs/installation.md. Preserve my existing MCP server registration, access mode, unrelated client configuration and plugin data. Do not uninstall the plugin, delete its data or revoke its folder approval. Do not change my edit or save/restart Premiere automatically. Guide me through any required Premiere restart and client reconnect, then verify the executing version with doctor and the remembered folder access with premiere_get_file_access. Reuse an existing grant without asking me to select the folder again.
+Study https://github.com/ywdagency/premiere-mcp-bridge and update both the Premiere plugin and the local MCP server to preview v0.4.18, following INSTALL.md and docs/installation.md. Preserve my existing MCP server registration, access mode, unrelated client configuration and plugin data. Do not uninstall the plugin, delete its data or revoke its folder approval. Do not change my edit or save/restart Premiere automatically. Guide me through any required Premiere restart and client reconnect, then verify the executing version with doctor and the remembered folder access with premiere_get_file_access. Reuse an existing grant without asking me to select the folder again.
 ```
 
 The CCX updates the plugin; the matching Node source and client configuration must also be updated. Normal same-ID upgrades retain folder approval, although Adobe can invalidate a saved token. Panel Reload only restarts transport. See [updating an existing installation](docs/installation.md#updating-an-existing-installation) for the exact route and recovery.
@@ -64,7 +64,7 @@ Developer Tools. See [CLI installation](docs/installation.md) and
 Use the exact published source tag and reviewed release assets:
 
 ```sh
-git clone --branch v0.4.16 https://github.com/ywdagency/premiere-mcp-bridge.git
+git clone --branch v0.4.18 https://github.com/ywdagency/premiere-mcp-bridge.git
 cd premiere-mcp-bridge
 npm ci
 npm run onboard -- --release
@@ -73,14 +73,14 @@ npm run onboard -- --release --install --read-only
 
 Validation does not install or configure anything. Explicit --install invokes Adobe and creates project-local Codex configuration; other clients receive JSON for a controlled merge. Enable Premiere Developer Mode, open Window → UXP Plugins → Premiere MCP Bridge, open/trust this clone in the client and reconnect its MCP process. Then run npm run doctor. It checks the actual executing version/commands; installer registration alone is insufficient.
 
-The downloader uses only the matching published version and checksum, without a floating-latest fallback. Manual CCX installation and agent-assisted client setup are described in [INSTALL.md](INSTALL.md). Windows users should first read the [experimental Windows guide](docs/windows.md). Current package/runtime limits are in the [0.4.16 report](docs/release/candidate-0.4.16.md); the [earlier fresh-checkout review](docs/release/final-review-0.3.8.md) remains historical.
+The downloader uses only the matching published version and checksum, without a floating-latest fallback. Manual CCX installation and agent-assisted client setup are described in [INSTALL.md](INSTALL.md). Windows users should first read the [experimental Windows guide](docs/windows.md). Current package/runtime limits are in the [0.4.18 report](docs/release/candidate-0.4.18.md); the [earlier fresh-checkout review](docs/release/final-review-0.3.8.md) remains historical.
 
 ## Development loading with UDT
 
 Install Node.js 22+, Adobe Premiere 25.6+ and Adobe UXP Developer Tools (UDT). Adobe documents Premiere support from UDT 2.2; this project's developer-load shortcut was tested with UDT 2.3.0. Premiere 26.5 is the current native reference host. A working Adobe installation/license is required separately.
 
 ```sh
-git clone --branch v0.4.16 https://github.com/ywdagency/premiere-mcp-bridge.git
+git clone --branch v0.4.18 https://github.com/ywdagency/premiere-mcp-bridge.git
 cd premiere-mcp-bridge
 npm ci
 npm run setup

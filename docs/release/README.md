@@ -1,11 +1,12 @@
 # Release verification and maintenance
 
-The current preview is [v0.4.16](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.16). It adds in-panel project chat on macOS. See [companion setup](../installation.md#enable-project-chat-on-macos) and [live Codex verification](candidate-0.4.16.md).
+The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18). It brings the full Premiere MCP command set to the Codex chat in the Premiere panel on macOS. See [companion setup](../installation.md#enable-project-chat-on-macos) and [verification](candidate-0.4.18.md).
 
 ## Evidence
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.18](candidate-0.4.18.md) | Codex tool parity, transcript-to-cut workflow, effects, markers and Final Cut Pro XML export |
 | [0.4.16](candidate-0.4.16.md) | Exact installer/runtime on macOS, same-project Codex chat, live streaming, Stop, Retry and history restoration |
 | [0.4.6](candidate-0.4.6.md) | Exact installer/runtime/grant, partial render pilot; successful alpha and replacement/restoration unverified |
 | [0.4.4](candidate-0.4.4.md) | Combined installer/source/runtime, retained grant, bin creation and existing-item moves; 0.4.3 scope checks retained |

@@ -1,6 +1,6 @@
 {
   "name": "premiere-mcp-bridge",
-  "version": "0.4.16",
+  "version": "0.4.18",
   "private": true,
   "description": "An extensible local MCP bridge between AI agents and Adobe Premiere Pro UXP",
   "scripts": {
@@ -8,7 +8,7 @@
     "test": "npm run build && node --test --test-concurrency=2 tests/*.test.cjs",
     "setup": "npm run build && node scripts/setup.mjs",
     "onboard": "npm run build && node scripts/onboard.mjs",
-    "chat:install": "node scripts/install-chat.mjs --install",
+    "chat:install": "npm run build && node scripts/install-chat.mjs --install",
     "doctor": "node scripts/doctor.mjs",
     "release:assets": "npm run build && node scripts/prepare-release-assets.mjs",
     "mcp:prepare": "node mcp/server.mjs --prepare",

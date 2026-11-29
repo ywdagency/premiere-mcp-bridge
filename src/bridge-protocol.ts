@@ -110,6 +110,8 @@ export function validateArgs(command: unknown, value: unknown): BridgeArgs {
     );
   const args = object(value);
   onlyKeys(args, Object.keys(spec.fields));
+  if (command === 'api_read' && args.view !== undefined && args.memberId !== 'Transcript.exportToJSON')
+    throw new BridgeError('INVALID_API_ARGUMENT', 'Transcript row views require Transcript.exportToJSON.');
   for (const [key, field] of Object.entries(spec.fields)) {
     const entry = args[key];
     if (entry === undefined && !field.required) continue;

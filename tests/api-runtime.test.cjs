@@ -117,7 +117,8 @@ test('clip casts use ProjectItem identity while preserving the native transcript
   };
   f.module.Transcript.exportToJSON = async (native) => {
     assert.equal(native, nativeClip);
-    return JSON.stringify({ segments: [{ text: 'Fixture speech', start: 1, duration: 2 }] });
+    return JSON.stringify({ segments: [{ text: 'Fixture speech', start: 1, duration: 2,
+      words: [{ text: 'Fixture', start: 1, duration: 1 }, { text: 'speech', start: 2, duration: 1 }] }] });
   };
   const cast = await f.read('ClipProjectItem.cast', null, { projectItem: { $ref: item.$ref } });
   assert.deepEqual(cast.types, ['ClipProjectItem']);
@@ -127,6 +128,10 @@ test('clip casts use ProjectItem identity while preserving the native transcript
   assert.equal(await f.read('Transcript.hasTranscript', null, { clipProjectItem: { $ref: cast.$ref } }), true);
   const transcript = await f.read('Transcript.exportToJSON', null, { clipProjectItem: { $ref: cast.$ref } });
   assert.equal(JSON.parse(transcript).segments[0].text, 'Fixture speech');
+  const wordPage = await f.api.read({ memberId: 'Transcript.exportToJSON',
+    parameters: { clipProjectItem: { $ref: cast.$ref } }, view: 'transcriptWords', offset: 1, limit: 1 });
+  assert.deepEqual(wordPage.value.rows, [{ start: 2, end: 3, text: 'speech' }]);
+  assert.equal(wordPage.value.page.nextOffset, null);
   await assert.rejects(
     f.api.actions({
       projectId: f.project.guid,

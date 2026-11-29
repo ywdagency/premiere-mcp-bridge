@@ -165,7 +165,7 @@ export class FileBridge {
       // A stricter new marker policy must not hide a previously journaled outcome.
       // Base fields, UUID and bounded JSON were validated before this semantic error.
       if (!isLegacyMarkerValidation(command, error)) throw error;
-      return this.recoverLegacyMarker(command, args, error);
+      return this.recoverOperation(command, args, error);
     }
     if (signal?.aborted) throw new BridgeError('REQUEST_CANCELLED', 'The request was cancelled.');
     const { directory, marker } = await prepareBridge(this.directory);
@@ -268,7 +268,7 @@ export class FileBridge {
     }
   }
 
-  async recoverLegacyMarker(command, args, validationError) {
+  async recoverOperation(command, args, unavailableError) {
     let directory, marker, receipt;
     try {
       directory = this.directory === DEFAULT_BRIDGE_DIR
@@ -278,7 +278,7 @@ export class FileBridge {
       marker = parseMarker(await readPrivateJson(join(directory, MARKER_FILE), 4096));
       receipt = await readPrivateJson(join(directory, `operation-${args.operationId}.json`), MAX_RESPONSE_BYTES);
     } catch (error) {
-      if (['ENOENT', 'ENOTDIR', 'PLUGIN_NOT_LOADED'].includes(error.code)) throw validationError;
+      if (['ENOENT', 'ENOTDIR', 'PLUGIN_NOT_LOADED'].includes(error.code)) throw unavailableError;
       throw error;
     }
     if (receipt.version !== 1 || receipt.bridgeId !== marker.bridgeId ||

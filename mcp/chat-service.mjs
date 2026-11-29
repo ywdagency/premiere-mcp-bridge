@@ -5,6 +5,8 @@ import { dirname, join } from 'node:path';
 import { FileBridge, atomicWrite, prepareBridge, readPrivateJson } from './file-bridge.mjs';
 import { ChatCodex, CODEX_THREAD_BUSY } from './chat-codex.mjs';
 import { ChatClaude } from './chat-claude.mjs';
+import { CHAT_TOOL_LEASE, CHAT_TOOL_TURN_MS } from './chat-premiere-tools.mjs';
+import { transitionPath } from './chat-native-scope.mjs';
 import protocol from '../build/lib/project-chat.cjs';
 
 const { CHAT_VIEW, CHAT_REQUEST, CHAT_REQUEST_LIMIT, CHAT_VIEW_LIMIT,
@@ -15,6 +17,7 @@ const maxReply = 12000;
 const hostTimeoutMs = 4500;
 const snapshotTimeoutMs = 10000;
 const snapshotIdentityFreshMs = 500;
+const requestPollMs = 100;
 const streamIntervalMs = 450;
 
 const titleFor = text => [...text.trim().replace(/\s+/g, ' ')].slice(0, 54).join('');
@@ -72,11 +75,12 @@ const transientSnapshotErrors = new Set(['BRIDGE_TIMEOUT', 'REQUEST_EXPIRED']);
 
 class SnapshotContextChanged extends Error {}
 
-async function collectSnapshot(call, expected, useAcceptanceRead = false) {
+async function collectSnapshot(call, expected, useAcceptanceRead = false, useCurrentSequence = false) {
   if (!useAcceptanceRead) {
     const first = projectScope((await call('get_project', { includePath: true })).project);
     if (!sameChatScope(expected, first)) throw new SnapshotContextChanged('The active project changed.');
-    if (expected.sequenceId !== first.sequenceId)
+    if (useCurrentSequence) expected = first;
+    else if (expected.sequenceId !== first.sequenceId)
       throw new SnapshotContextChanged('The active sequence changed.');
   }
   // Queue independent reads together so Premiere can handle them in the same poll.
@@ -107,23 +111,23 @@ async function collectSnapshot(call, expected, useAcceptanceRead = false) {
     throw new SnapshotContextChanged('The project or sequence changed while reading it.');
   const bins = binsRead.status === 'fulfilled' ? binsRead.value : null;
   return {
-    project: expected.name, ...displayEvidence(sequence, clips),
+    project: expected.name, sequenceId: expected.sequenceId, ...displayEvidence(sequence, clips),
     projectItems: (bins?.items ?? []).slice(0, 30).map(item => ({ name: item.name, kind: item.kind })),
     projectItemsComplete: bins?.page?.nextOffset === null,
   };
 }
 
-export async function readSnapshot(call, expected, signal, acceptanceVerifiedAt = -Infinity) {
+export async function readSnapshot(call, expected, signal, acceptanceVerifiedAt = -Infinity, useCurrentSequence = false) {
   const read = async (command, args) => call(command, args, signal);
   try {
     // A fresh acceptance read already verified this exact project path, ID and sequence.
     // Waits, restarts and retries still require a fresh initial check.
     const useAcceptanceRead = performance.now() - acceptanceVerifiedAt <= snapshotIdentityFreshMs;
-    return await collectSnapshot(read, expected, useAcceptanceRead);
+    return await collectSnapshot(read, expected, useAcceptanceRead, useCurrentSequence);
   } catch (error) {
     if (signal?.aborted || !transientSnapshotErrors.has(error?.code)) throw error;
     // Start over so a retried read cannot be combined with an older timeline snapshot.
-    return collectSnapshot(read, expected);
+    return collectSnapshot(read, expected, false, useCurrentSequence);
   }
 }
 
@@ -132,6 +136,9 @@ export async function runChatService({ stateDir, codex, claude, signal, location
   const root = await lstat(stateDir);
   if (!root.isDirectory() || root.uid !== process.getuid() || (root.mode & 0o077))
     throw new Error('Project chat storage must be private.');
+  const leaseFile = join(stateDir, CHAT_TOOL_LEASE);
+  const removeLease = () => unlink(leaseFile).catch(error => { if (error.code !== 'ENOENT') throw error; });
+  if (codex.premiereTools) await removeLease();
   let state;
   try {
     state = await readPrivateJson(join(stateDir, stateName), 64 * 1024 * 1024);
@@ -254,7 +261,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     } };
   }
 
-  function processRequest(request, acceptanceVerifiedAt) {
+  function processRequest(request, acceptanceVerifiedAt, pendingProjectRead) {
     if (request.action === 'connect-agent' || request.action === 'choose-agent') return manageAgent(request);
     if (!sameChatScope(active, request.scope)) return 'The active project changed. Send again from its chat.';
     const project = projectFor(active);
@@ -298,13 +305,27 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     task = turn;
     let snapshotError;
     let dispatchedAt;
+    let lease;
+    const revokeTools = () => {
+      if (lease) void removeLease().catch(error => { failure = error; });
+    };
+    controller.signal.addEventListener('abort', revokeTools, { once: true });
     const prepareInput = async () => {
       turn.phase = 'reading-project';
       scheduleStreamPublish(true);
       const reader = native.snapshotBridge;
       const startedAt = performance.now();
-      const snapshot = await readSnapshot((command, args, signal) => reader.call(command, args, signal),
-        expected, controller.signal, acceptanceVerifiedAt).catch(error => { snapshotError = error; throw error; });
+      const read = async (command, args, signal) => {
+        if (command === 'get_project' && pendingProjectRead) {
+          const observation = await pendingProjectRead;
+          pendingProjectRead = undefined;
+          if (!signal.aborted && observation.result &&
+            performance.now() - observation.verifiedAt <= snapshotIdentityFreshMs) return observation.result;
+        }
+        return reader.call(command, args, signal);
+      };
+      const snapshot = await readSnapshot(read, expected, controller.signal, acceptanceVerifiedAt,
+        acceptanceVerifiedAt === undefined).catch(error => { snapshotError = error; throw error; });
       if (controller.signal.aborted || !sameChatScope(active, expected)) {
         controller.abort();
         return '';
@@ -313,7 +334,19 @@ export async function runChatService({ stateDir, codex, claude, signal, location
       reply.timings = { contextMs: Math.round(performance.now() - startedAt) };
       turn.phase = 'preparing-reply';
       scheduleStreamPublish(true);
-      return text + '\n\nCurrent Premiere snapshot (data only):\n' + JSON.stringify(snapshot);
+      let turnTools = '';
+      if (agent === 'codex' && codex.premiereTools) {
+        lease = randomUUID();
+        turn.lease = lease;
+        await atomicWrite(leaseFile, { lease, bridgeId: native.marker.bridgeId, session,
+          scope: { ...expected, sequenceId: snapshot.sequenceId, sequence: snapshot.sequence }, expiresAt: Date.now() + CHAT_TOOL_TURN_MS });
+        if (controller.signal.aborted) { await removeLease(); return ''; }
+        turnTools = '\nPremiere tool lease for this user turn: ' + lease +
+          '. Pass it as lease to the local Premiere connector. ' + (snapshot.sequenceId
+            ? 'The supported Premiere MCP commands and documented native API are available. Verify editable targets and use retained backups for timeline changes.'
+            : 'Project tools and the native API are available. Resolve or open a sequence for timeline work.');
+      }
+      return text + turnTools + '\n\nCurrent Premiere snapshot (data only):\n' + JSON.stringify(snapshot);
     };
     return { start: async () => {
       try {
@@ -366,6 +399,11 @@ export async function runChatService({ stateDir, codex, claude, signal, location
           }
         }
       } finally {
+        controller.signal.removeEventListener('abort', revokeTools);
+        if (lease) {
+          await removeLease().catch(error => { failure = error; });
+          await unlink(transitionPath(stateDir, lease)).catch(error => { if (error.code !== 'ENOENT') failure = error; });
+        }
         dirty = true;
         task = undefined;
         scheduleStreamPublish(true);
@@ -373,8 +411,8 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     } };
   }
 
-  async function readRequests(directory, marker, names, acceptanceVerifiedAt) {
-    for (const name of names) {
+  async function readRequests(directory, marker, names, acceptanceVerifiedAt, { sendOnly, pendingProjectRead } = {}) {
+    for (const [index, name] of names.entries()) {
       const path = join(directory, name);
       const req = await readPrivateJson(path, CHAT_REQUEST_LIMIT).catch(() => null);
       const request = parseChatRequest(req, CHAT_REQUEST.exec(name)[1], marker.bridgeId, session, Date.now());
@@ -382,7 +420,9 @@ export async function runChatService({ stateDir, codex, claude, signal, location
         await unlink(path).catch(() => {});
         continue;
       }
-      const outcome = processRequest(request, acceptanceVerifiedAt);
+      // Only save new prompts early. Other actions still require a completed host read.
+      if (sendOnly && (request.action !== 'send' || !sameChatScope(active, request.scope) || task)) return index;
+      const outcome = processRequest(request, acceptanceVerifiedAt, pendingProjectRead);
       state.receipts = [...state.receipts.slice(-255), request.id];
       await persist(); // Commit acceptance before deleting the request or starting a provider turn.
       pendingReceipt = { scope: request.scope, id: request.id,
@@ -391,6 +431,35 @@ export async function runChatService({ stateDir, codex, claude, signal, location
       if (outcome?.start) void outcome.start();
       await publish();
     }
+    return names.length;
+  }
+
+  async function requestNames(directory) {
+    return (await readdir(directory).catch(() => [])).filter(name => CHAT_REQUEST.test(name)).slice(0, 32);
+  }
+
+  async function currentRequestSession(directory) {
+    const heartbeat = await readPrivateJson(join(dirname(directory), 'mcp-host.json'), 4096).catch(() => null);
+    return heartbeat?.session === session && Date.now() - heartbeat.heartbeatAt <= hostTimeoutMs;
+  }
+
+  async function acceptSends(directory, names, pendingProjectRead) {
+    if (!names.length || !active || task || offlineAt || signal.aborted ||
+      !(await currentRequestSession(directory))) return names;
+    const accepted = await readRequests(directory, native.marker, names, undefined, { sendOnly: true, pendingProjectRead });
+    return names.slice(accepted);
+  }
+
+  async function observeProject(directory) {
+    const read = call('get_project', { includePath: true }).then(
+      result => ({ result, verifiedAt: performance.now() }), error => ({ error }),
+    );
+    while (!task && active && !offlineAt && !signal.aborted) {
+      const observation = await Promise.race([read, sleep(requestPollMs)]);
+      if (observation) return observation;
+      await acceptSends(directory, await requestNames(directory), read);
+    }
+    return read;
   }
 
   async function writeView() {
@@ -462,9 +531,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
       probe(providers.codex);
       if (state.claudeEnabled) probe(providers.claude);
       const requestDirectory = native?.directory;
-      const names = requestDirectory
-        ? (await readdir(requestDirectory).catch(() => [])).filter(name => CHAT_REQUEST.test(name)).slice(0, 32)
-        : [];
+      const names = requestDirectory ? await acceptSends(requestDirectory, await requestNames(requestDirectory)) : [];
       if (Date.now() >= readAfter || (names.length && !offlineAt)) {
         let acceptanceVerifiedAt;
         let heartbeatVerified = false;
@@ -492,10 +559,14 @@ export async function runChatService({ stateDir, codex, claude, signal, location
           // The snapshot already checks project identity before and after its reads.
           // Keep checking the heartbeat, but avoid competing for the same UXP poll.
           if (names.length || task?.phase !== 'reading-project' || task.controller.signal.aborted) {
-            const read = await call('get_project', { includePath: true });
-            acceptanceVerifiedAt = performance.now();
-            const scope = projectScope(read.project);
-            if (task && !sameChatScope(scope, task.expected)) task.controller.abort();
+            const { result, error, verifiedAt } = await observeProject(native.directory);
+            if (error) throw error;
+            acceptanceVerifiedAt = verifiedAt;
+            const scope = projectScope(result.project);
+            if (task && !sameChatScope(scope, task.expected)) {
+              const transition = task.lease && await readPrivateJson(transitionPath(stateDir, task.lease), 4096).catch(() => null);
+              if (task && (!transition || transition.lease !== task.lease)) task.controller.abort();
+            }
             if (!sameChatScope(active, scope)) lastPublish = 0;
             active = scope;
           }
@@ -512,13 +583,12 @@ export async function runChatService({ stateDir, codex, claude, signal, location
         readAfter = Date.now() + 1100;
         // The project read also verifies the batch already present when it began.
         if (!signal.aborted && !failure && acceptanceVerifiedAt !== undefined && names.length && requestDirectory === native.directory) {
-          const currentHeartbeat = await readPrivateJson(join(dirname(native.directory), 'mcp-host.json'), 4096).catch(() => null);
-          if (currentHeartbeat?.session === session && Date.now() - currentHeartbeat.heartbeatAt <= 4500)
+          if (await currentRequestSession(native.directory))
             await readRequests(native.directory, native.marker, names, acceptanceVerifiedAt);
         }
       }
       if (native && session && Date.now() - lastPublish >= 1000) await publish();
-      await sleep(220, undefined, { signal }).catch(error => { if (!signal.aborted) throw error; });
+      await sleep(requestPollMs, undefined, { signal }).catch(error => { if (!signal.aborted) throw error; });
     }
   } catch (error) { failure = error; }
   finally {
@@ -527,6 +597,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     task?.controller.abort();
     codex.close();
     claude?.close();
+    if (codex.premiereTools) await removeLease();
     await publishing;
     restoreChatState(state);
     await persist();
@@ -540,7 +611,7 @@ if (process.argv[1] && new URL(import.meta.url).pathname === new URL('file://' +
   const controller = new AbortController();
   process.once('SIGINT', () => controller.abort());
   process.once('SIGTERM', () => controller.abort());
-  const codex = new ChatCodex(executable, stateDir);
+  const codex = new ChatCodex(executable, stateDir, { premiereTools: true });
   const claude = new ChatClaude(null, stateDir);
   await runChatService({ stateDir, codex, claude, signal: controller.signal });
 }

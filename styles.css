@@ -270,6 +270,46 @@ body, p, h2, h3 { margin: 0; }
 .agent-actions { display: flex; flex-direction: row; flex-shrink: 0; }
 .agent-actions .control { width: 76px; }
 .agent-actions .control + .control { margin-left: 6px; }
+.keyboard-row, .keyboard-row:focus {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 52px;
+  margin: 8px 0 0;
+  padding: 6px 9px;
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--strong);
+  text-align: left;
+  cursor: pointer;
+}
+.keyboard-row:hover { border-color: var(--muted); }
+.keyboard-row:focus { border-color: var(--accent); outline: none; }
+.keyboard-copy { display: flex; flex-direction: column; min-width: 0; }
+.keyboard-copy strong { font-size: 12px; }
+#chat-enter-help { margin-top: 2px; font-size: 10px; line-height: 15px; color: var(--muted); }
+.keyboard-check {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin-left: 9px;
+  border: 1px solid var(--muted);
+  border-radius: 4px;
+}
+.keyboard-row[aria-checked="true"] .keyboard-check { border-color: var(--accent); background: var(--accent); }
+.keyboard-row[aria-checked="true"] .keyboard-check::after {
+  content: "";
+  width: 5px;
+  height: 8px;
+  border: solid var(--ink);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
 .controls { display: flex; flex-direction: row; margin-top: 8px; }
 .controls .action { flex-grow: 1; flex-basis: 0; }
 .controls .action + .action { margin-left: 7px; }

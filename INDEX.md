@@ -30,4 +30,4 @@
 | Daily version checks and release metadata | [Updates](docs/updates.md) |
 | License boundaries and Adobe material | [Third-party notices](docs/third-party-notices.md) |
 
-Current preview: [0.4.16 in-panel project chat](docs/release/candidate-0.4.16.md). The [0.4.6 render verification](docs/release/candidate-0.4.6.md) retains its original scope. Earlier [0.3.11 native verification](docs/release/candidate-0.3.11.md) retains its original version/platform scope.
+Current preview: [0.4.18 full Codex tools in the panel](docs/release/candidate-0.4.18.md). The [0.4.6 render verification](docs/release/candidate-0.4.6.md) retains its original scope. Earlier [0.3.11 native verification](docs/release/candidate-0.3.11.md) retains its original version/platform scope.
