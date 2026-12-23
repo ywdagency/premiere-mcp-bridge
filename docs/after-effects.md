@@ -18,10 +18,10 @@ Use the same clients as in [client setup](clients.md). Setup loads the After Eff
 
 - Each call goes only to the application that owns the tool. If one application is closed, its tools return their own error and the other one keeps working.
 - If the After Effects folder is missing or broken, the server starts with Premiere alone and says so in its instructions.
-- IDs, time units, file folders, jobs, permissions and undo stay separate. The After Effects bridge keeps its own rules, such as working copies, authorization of an original composition and folders chosen in its panel.
+- IDs, time units, file folders, jobs and undo stay separate. Since 0.5.0 the After Effects bridge works like this one: it edits existing compositions directly and takes the file folder from the open saved project. Older versions ask for a copy, an authorization and a folder chosen in the panel.
 - Work across both applications is not one operation. If the second part fails, the first part stays.
-- The server shortens a few very long After Effects tool descriptions: a full listing takes about 74 KB instead of 525 KB. `ae_api_describe` returns the exact parameters, and the After Effects bridge still checks every argument.
+- The server shortens a few very long After Effects tool descriptions: a full listing takes about 70 KB instead of 500 KB. `ae_api_describe` returns the exact parameters, and the After Effects bridge still checks every argument.
 
 ## Verification
 
-Tests use a stand-in for the After Effects bridge. On 2026-12-22 the combined server listed 156 tools with a local After Effects bridge 0.4.0-staged.1 and read the status of both applications on macOS: Premiere 27.0.1 and After Effects 27.0.1. No After Effects project was read or changed through it.
+Tests use a stand-in for the After Effects bridge. On 2026-12-22 the combined server listed 156 tools with a local After Effects bridge 0.4.0-staged.1 and read the status of both applications on macOS: Premiere 27.0.1 and After Effects 27.0.1. No After Effects project was read or changed through it. With the 0.5.0-staged.1 code the server lists 153 tools; that version has not run in After Effects yet.
