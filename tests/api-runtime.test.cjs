@@ -240,6 +240,35 @@ test('jobs return immediately, retain outcomes, refuse deleting a running target
     { code: 'SOURCE_SEQUENCE_PROTECTED' },
   );
 });
+test('confirmed backup removal refuses another project file, active, renamed and nested sequences', async () => {
+  const f = apiFixture();
+  f.project.path = '/fixture/original.prproj';
+  const backup = await f.project.createSequence('Old backup');
+  f.control.markWorking(f.project, backup);
+  const args = { projectId: f.project.guid, expectedProjectPath: f.project.path, expectedSequenceName: backup.name, sequenceId: backup.guid };
+  await assert.rejects(f.api.deleteWorking({ ...args, expectedProjectPath: '/fixture/copy.prproj' }, deadline()),
+    { code: 'ACTIVE_CONTEXT_CHANGED' });
+  f.setActive(backup);
+  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'ACTIVE_CONTEXT_CHANGED' });
+  f.setActive(f.source);
+  await assert.rejects(f.api.deleteWorking({ ...args, expectedSequenceName: 'Different name' }, deadline()),
+    { code: 'ACTIVE_CONTEXT_CHANGED' });
+  const previous = f.source.items[0].getProjectItem;
+  const nativeItem = await backup.getProjectItem();
+  f.module.ProjectItem.cast = item => item.projectItem ?? item;
+  f.source.items[0].getProjectItem = async () => ({ projectItem: nativeItem });
+  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'SOURCE_ASSET_PROTECTED' });
+  f.source.items[0].getProjectItem = async () => null;
+  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'SEQUENCE_REFERENCES_UNAVAILABLE' });
+  f.source.items[0].getProjectItem = previous;
+  assert.ok(f.sequences.includes(backup));
+  const remove = f.project.deleteSequence;
+  f.project.deleteSequence = async () => true;
+  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'OPERATION_OUTCOME_UNKNOWN' });
+  f.project.deleteSequence = remove;
+  assert.equal((await f.api.deleteWorking(args, deadline())).deletedSequenceId, backup.guid);
+  assert.equal(f.sequences.includes(backup), false);
+});
 test('event ring is bounded, counts drops, omits native objects/paths and removes exact callback identity', () => {
   const f = apiFixture(),
     s = f.api.subscribe({ eventId: 'Constants.ProjectEvent.DIRTY' });

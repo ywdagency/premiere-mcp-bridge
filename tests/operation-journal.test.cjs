@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const { join } = require('node:path');
+const { basename, join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
@@ -68,4 +68,47 @@ test('caller timeout remains uncertain; same-ID recovery returns a late host res
   const result = await bridge.call('create_sequence', args);
   assert.equal(result.sequence.name, 'Working');
   assert.equal(f.sequences.length, 2);
+});
+
+test('the separate journal migrates legacy receipts and recovers completed writes without a live host', async t => {
+  const { f, bridge, directory, args, uxp } = await setup(t);
+  const first = await bridge.call('create_sequence', args);
+  uxp.stop();
+
+  const folder = path => {
+    const fallback = folderAdapter(path);
+    return {
+      ...fallback, path, name: basename(path), isFolder: true, isFile: false,
+      async createFolder(name) {
+        await fs.mkdir(join(path, name), { mode: 0o700 });
+        return folder(join(path, name));
+      },
+      async getEntries() {
+        return Promise.all((await fs.readdir(path, { withFileTypes: true })).map(async entry =>
+          entry.isDirectory() ? folder(join(path, entry.name)) : {
+            ...await fallback.getEntry(entry.name),
+            async moveTo(destination) {
+              await fs.link(join(path, entry.name), join(destination.path, entry.name));
+              await fs.unlink(join(path, entry.name));
+            },
+          }));
+      },
+    };
+  };
+  const restarted = new UxpBridge(f.inspectHost, () => {}, new PremiereControl(f.host));
+  await restarted.start(folder(directory));
+  t.after(() => restarted.stop());
+  await restarted.pollOnce();
+  const oldReceipt = 'operation-' + args.operationId + '.json';
+  const stored = args => join(directory, 'operation-journal', args.operationId.slice(0, 2), 'operation-' + args.operationId + '.json');
+  await assert.rejects(fs.stat(join(directory, oldReceipt)), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await fs.readFile(stored(args), 'utf8')).state, 'completed');
+  assert.equal((await bridge.call('create_sequence', args)).sequence.id, first.sequence.id);
+  const another = { ...args, operationId: randomUUID(), name: 'Next' };
+  const second = await bridge.call('create_sequence', another);
+  assert.equal(JSON.parse(await fs.readFile(stored(another), 'utf8')).state, 'completed');
+  restarted.stop();
+  const recovered = await bridge.recoverOperation('create_sequence', another, Error('host unavailable'));
+  assert.equal(recovered.sequence.id, second.sequence.id);
+  assert.equal(f.sequences.length, 3);
 });

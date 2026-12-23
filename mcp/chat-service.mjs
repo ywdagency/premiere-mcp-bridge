@@ -6,6 +6,7 @@ import { FileBridge, atomicWrite, prepareBridge, readPrivateJson } from './file-
 import { ChatCodex, CODEX_THREAD_BUSY } from './chat-codex.mjs';
 import { ChatClaude } from './chat-claude.mjs';
 import { CHAT_TOOL_LEASE, CHAT_TOOL_TURN_MS } from './chat-premiere-tools.mjs';
+import { oldBackupIds, previewOldBackups, readChatCopies, workingCopyFor } from './chat-backups.mjs';
 import { transitionPath } from './chat-native-scope.mjs';
 import protocol from '../build/lib/project-chat.cjs';
 
@@ -151,6 +152,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
   restoreChatState(state);
   state.preferredAgent = state.preferredAgent === 'claude' ? 'claude' : 'codex';
   state.claudeEnabled = state.claudeEnabled === true;
+  state.backupsInBin = state.backupsInBin !== false;
   const providers = {
     codex: { runtime: codex, status: 'checking', nextProbe: 0, checking: false },
     claude: { runtime: claude, status: !claude ? 'not-installed' : state.claudeEnabled ? 'checking' : 'sign-in',
@@ -169,6 +171,8 @@ export async function runChatService({ stateDir, codex, claude, signal, location
   let observedAt = 0;
   let session;
   let task;
+  let backupOperation;
+  let backupCleanup;
   let dirty = false;
   let lastPublish = 0;
   let pendingReceipt;
@@ -261,9 +265,80 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     } };
   }
 
+  function manageBackups(request) {
+    if (task || backupOperation) return 'Wait for the current operation to finish.';
+    const scope = active;
+    const capturedSession = session;
+    const captured = native;
+    const writer = new FileBridge(captured.directory, { timeoutMs: 25000 });
+    const call = (command, args = {}) => captured.snapshotBridge.call(command, args, signal);
+    const assertProject = async () => {
+      if (signal.aborted || captured !== native || capturedSession !== session ||
+          !(await currentRequestSession(captured.directory)))
+        throw new Error('The Premiere connection changed.');
+      const current = projectScope((await call('get_project', { includePath: true })).project);
+      if (!sameChatScope(scope, current)) throw new Error('The active Premiere project changed.');
+      return current;
+    };
+    const plan = request.action === 'cleanup-backups' ? backupCleanup : undefined;
+    if (request.action === 'cleanup-backups' &&
+        (!plan?.token || plan.token !== request.cleanupToken || plan.session !== capturedSession ||
+          !sameChatScope(scope, plan.scope) || plan.expiresAt < Date.now()))
+      return 'Preview older backups again before removing them.';
+    backupCleanup = { scope, session: capturedSession, status: plan ? 'removing' : 'checking' };
+    const operation = {};
+    backupOperation = operation;
+    return { start: () => operation.done = (async () => {
+      let removed = 0;
+      try {
+        const copies = await readChatCopies(stateDir, scope, capturedSession);
+        if (!plan) {
+          const current = await assertProject();
+          const entries = await previewOldBackups(call, copies, current);
+          await assertProject();
+          Object.assign(backupCleanup, entries.length ? {
+            status: 'preview', entries, token: randomUUID(), expiresAt: Date.now() + 120000,
+          } : { status: 'empty' });
+          return;
+        }
+        const eligible = async () => {
+          const current = await assertProject();
+          const capabilities = await call('get_capabilities');
+          return oldBackupIds(copies, capabilities, current.id, current.sequenceId);
+        };
+        const before = await eligible();
+        if (plan.entries.some(entry => !before.has(entry.id))) {
+          backupCleanup.status = 'changed';
+          return;
+        }
+        for (const { id, name } of plan.entries) {
+          if (!(await eligible()).has(id)) throw new Error('Backup eligibility changed.');
+          const result = await writer.call('delete_working_sequence', {
+            projectId: scope.id, expectedProjectPath: scope.path, sequenceId: id, expectedSequenceName: name, operationId: randomUUID(),
+          }, signal);
+          if (result.deletedSequenceId !== id) throw new Error('Premiere could not confirm deletion.');
+          removed++;
+        }
+        Object.assign(backupCleanup, { status: 'removed', removed });
+      } catch (error) {
+        const status = error?.code === 'SEQUENCE_REFERENCES_UNAVAILABLE' || error?.code === 'SOURCE_ASSET_PROTECTED'
+          ? 'references-unavailable' : 'failed';
+        Object.assign(backupCleanup, { status, removed });
+      } finally {
+        backupOperation = undefined;
+        scheduleStreamPublish(true);
+      }
+    })() };
+  }
+
   function processRequest(request, acceptanceVerifiedAt, pendingProjectRead) {
     if (request.action === 'connect-agent' || request.action === 'choose-agent') return manageAgent(request);
-    if (!sameChatScope(active, request.scope)) return 'The active project changed. Send again from its chat.';
+    if (request.action === 'set-backup-folder') {
+      state.backupsInBin = request.backupsInBin;
+      return;
+    }
+    if (!sameChatScope(active, request.scope)) return 'The active project changed. Retry in its chat.';
+    if (request.action === 'preview-backups' || request.action === 'cleanup-backups') return manageBackups(request);
     const project = projectFor(active);
     const selected = project.chats.find(chat => chat.id === project.selected);
     if (request.action === 'new') {
@@ -283,6 +358,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
       return;
     }
     if (task) return 'Wait for the current reply to finish.';
+    if (backupOperation) return 'Wait for the backup operation to finish.';
     if (request.chatId && request.chatId !== project.selected) return 'The conversation changed.';
     const agent = selected ? selected.agent ?? 'codex' : state.preferredAgent;
     const provider = providers[agent];
@@ -339,6 +415,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
         lease = randomUUID();
         turn.lease = lease;
         await atomicWrite(leaseFile, { lease, bridgeId: native.marker.bridgeId, session,
+          chatId: chat.id, backupsInBin: state.backupsInBin,
           scope: { ...expected, sequenceId: snapshot.sequenceId, sequence: snapshot.sequence }, expiresAt: Date.now() + CHAT_TOOL_TURN_MS });
         if (controller.signal.aborted) { await removeLease(); return ''; }
         turnTools = '\nPremiere tool lease for this user turn: ' + lease +
@@ -444,7 +521,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
   }
 
   async function acceptSends(directory, names, pendingProjectRead) {
-    if (!names.length || !active || task || offlineAt || signal.aborted ||
+    if (!names.length || !active || task || backupOperation || offlineAt || signal.aborted ||
       !(await currentRequestSession(directory))) return names;
     const accepted = await readRequests(directory, native.marker, names, undefined, { sendOnly: true, pendingProjectRead });
     return names.slice(accepted);
@@ -469,6 +546,14 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     const chat = project?.chats.find(item => item.id === project.selected);
     const agent = chat ? chat.agent ?? 'codex' : state.preferredAgent;
     const activeTurn = task && task.chatId === chat?.id ? task : undefined;
+    const context = active;
+    const hostSession = session;
+    const copies = chat && context?.sequenceId ? await readChatCopies(stateDir, context, hostSession) : [];
+    const work = workingCopyFor(copies, chat?.id, context?.sequenceId)?.work;
+    const cleanup = backupCleanup?.session === session && sameChatScope(backupCleanup.scope, active) ? backupCleanup : null;
+    const backupView = cleanup && { status: cleanup.status, entries: cleanup.entries, token: cleanup.token,
+      expiresAt: cleanup.expiresAt, removed: cleanup.removed };
+    if (active !== context || session !== hostSession) return;
     const choices = (project?.chats ?? []).slice(0, 150);
     if (chat && !choices.includes(chat)) choices[choices.length - 1] = chat;
     const view = structuredClone({
@@ -476,10 +561,12 @@ export async function runChatService({ stateDir, codex, claude, signal, location
       updated: Date.now(), online: providers[agent].status === 'connected' && !!active && !offlineAt,
       reason: offlineAt ? 'Waiting for Premiere…' : providers[agent].status === 'connected' ? undefined
         : 'Connect ' + protocol.CHAT_AGENTS[agent] + ' in Settings.',
-      preferences: { agent: state.preferredAgent, claudeEnabled: state.claudeEnabled, status: {
+      preferences: { agent: state.preferredAgent, claudeEnabled: state.claudeEnabled, backupsInBin: state.backupsInBin, status: {
         codex: providers.codex.status, claude: providers.claude.status,
       } },
       agent,
+      workSequence: work?.name,
+      backupCleanup: backupView,
       conversations: choices.map(({ id, title, updated, agent }) => ({ id, title, updated, agent: agent ?? 'codex' })),
       selected: project?.selected ?? null,
       messages: chat?.messages.slice(-viewTail) ?? [],
@@ -598,6 +685,7 @@ export async function runChatService({ stateDir, codex, claude, signal, location
     codex.close();
     claude?.close();
     if (codex.premiereTools) await removeLease();
+    await backupOperation?.done;
     await publishing;
     restoreChatState(state);
     await persist();

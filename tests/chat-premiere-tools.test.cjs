@@ -15,12 +15,18 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
   const directory = join(dir, 'mcp-bridge');
   await mkdir(directory);
   const scope = { id: 'fixture', path: '/fixture/original.prproj', sequenceId: 'source', sequence: 'Cut' };
-  const bridgeId = randomUUID(), lease = randomUUID(), session = 'session';
+  const bridgeId = randomUUID(), session = 'session', chatId = randomUUID();
+  let lease = randomUUID();
   const leaseFile = join(dir, CHAT_TOOL_LEASE);
-  await atomicWrite(leaseFile, { lease, session, bridgeId, scope, expiresAt: Date.now() + 60000 });
-  await atomicWrite(join(dir, 'mcp-host.json'), { session, heartbeatAt: Date.now() });
+  const turn = async (context = {}) => {
+    await atomicWrite(leaseFile, { lease, session, bridgeId, scope, chatId, expiresAt: Date.now() + 60000, ...context });
+    await atomicWrite(join(dir, 'mcp-host.json'), { session: context.session ?? session, heartbeatAt: Date.now() });
+  };
+  await turn();
   const project = { id: scope.id, path: scope.path, activeSequence: { id: scope.sequenceId } };
-  const writes = [], trimAttempts = [];
+  const writes = [], trimAttempts = [], organized = [];
+  const items = [{ id: 'source-item', parentBinId: 'source-bin', kind: 'item' }];
+  let duplicates = 0;
   const handle = name => ({ $ref: name, summary: { name }, scope: { assetId: 'media' } });
   const bridge = {
     async call(command, args) {
@@ -28,7 +34,22 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
       if (command === 'get_sequences') return { projectId: project.id, sequences: [project.activeSequence].filter(Boolean), page: { offset: args.offset } };
       if (command === 'get_project_items') {
         assert.equal(args.projectId, scope.id);
-        return { items: [], page: { offset: args.offset, nextOffset: 2 } };
+        const organizer = args.limit === 50;
+        return { projectId: scope.id, items: organizer ? items : [], rootBin: { id: 'root' },
+          page: { offset: args.offset, nextOffset: organizer ? null : 2 } };
+      }
+      if (command === 'organize_project') {
+        const [action] = args.actions;
+        organized.push(action);
+        if (action.type === 'create_bin') {
+          const item = { id: 'backup-bin', parentBinId: action.parentBinId, kind: 'bin', name: action.name };
+          items.push(item);
+          return { projectId: scope.id, verified: true, results: [item] };
+        }
+        const item = items.find(entry => entry.id === action.itemId);
+        assert.equal(item.parentBinId, action.expectedParentBinId);
+        item.parentBinId = action.destinationBinId;
+        return { projectId: scope.id, verified: true, results: [item] };
       }
       if (command === 'get_sequence_clips') {
         assert.deepEqual(args, { sequenceId: 'source', mediaType: 'video', trackIndex: 0, offset: 2 });
@@ -36,7 +57,7 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
       }
       if (command === 'get_capabilities') return { host: { version: '26.5.0' } };
       if (command === 'api_context') return {
-        sequence: { ...handle(args.sequenceId), scope: { projectId: scope.id, sequenceId: args.sequenceId } },
+        sequence: { ...handle(args.sequenceId), scope: { projectId: scope.id, sequenceId: args.sequenceId, editable: args.sequenceId.startsWith('work') } },
       };
       if (command === 'api_apply_actions') {
         writes.push({ command, ...args });
@@ -53,8 +74,12 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
       if (command === 'api_unsubscribe_events') return { removed: true };
       if (command === 'duplicate_sequence') {
         writes.push({ command, ...args });
-        return { sequence: { id: args.name === 'manual backup' ? 'explicit-backup' : args.sequenceId === 'source' ? 'backup' : 'work', name: args.name },
-          sourceSequenceId: args.sequenceId };
+        if (args.name === 'manual backup') return { sequence: { id: 'explicit-backup' }, sourceSequenceId: args.sequenceId };
+        duplicates++;
+        const label = args.sequenceId === 'source' ? 'backup' : 'work';
+        const id = label + (duplicates <= 2 ? '' : '-variant');
+        items.push({ id: id + '-item', parentBinId: 'root', kind: 'item' });
+        return { sequence: { id, name: args.name }, sourceSequenceId: args.sequenceId };
       }
       if (command === 'trim_clip') {
         trimAttempts.push(structuredClone(args));
@@ -67,6 +92,7 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
         return { sequence: { id: 'work' }, saved: false };
       }
       assert.equal(command, 'api_read');
+      if (args.memberId === 'Sequence#getProjectItem') return { value: { scope: { assetId: args.target + '-item' } } };
       if (args.memberId === 'TickTime@ticks') return { value: args.target };
       if (args.memberId === 'Transcript.exportToJSON') {
         assert.ok(['transcriptSegments', 'transcriptWords'].includes(args.view));
@@ -110,11 +136,26 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
     assert.deepEqual(panel.annotations, tool.annotations);
   }
   assert.ok(panelList.length > externalList.length);
+  const describe = async id => (await client.callTool({
+    name: 'premiere_api_describe', arguments: { id, hostVersion: '26.5' },
+  })).structuredContent;
+  const cutTool = await describe('tool:premiere_apply_working_cuts');
+  assert.equal(cutTool.surface, 'panel');
+  assert.equal(cutTool.registeredHere, true);
+  assert.deepEqual(cutTool.inputSchema, panelList.find(tool => tool.name === cutTool.tool).inputSchema);
+  const cutWorkflow = await describe('workflow:silence-and-audio-levels');
+  assert.deepEqual(cutWorkflow.steps.map(step => step.tool), [
+    'premiere_list_audio_clips', 'premiere_read_clip_transcript', 'premiere_prepare_working_copy', 'premiere_apply_working_cuts',
+  ]);
+  assert.ok(cutWorkflow.steps.every(step => cutWorkflow.tools.find(tool => tool.tool === step.tool)?.registeredHere));
   async function call(name, args = {}) {
     const result = await client.callTool({ name, arguments: { lease, ...args } });
     return JSON.parse(result.content[0].text);
   }
   const transcriptName = 'premiere_read_clip_transcript';
+  for (const memberId of ['workflow:describe-timeline', 'tool:premiere_get_project']) {
+    assert.equal((await call('premiere_api_read', { memberId })).error.code, 'REFERENCE_ONLY');
+  }
   const clip = { trackIndex: 0, clipIndex: 0 };
   assert.equal((await call('premiere_get_project')).project.path, undefined);
   assert.equal((await call('premiere_get_sequences', { offset: 1 })).page.offset, 1);
@@ -152,6 +193,10 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
   assert.equal(copy.id, 'work');
   assert.equal(copy.backup.id, 'backup');
   assert.deepEqual(writes.map(x => x.sequenceId), ['source', 'backup']);
+  assert.deepEqual(organized, [
+    { type: 'create_bin', parentBinId: 'root', name: 'MCP Backups' },
+    { type: 'move_item', itemId: 'backup-item', expectedParentBinId: 'root', destinationBinId: 'backup-bin' },
+  ]);
   const otherProject = await call('premiere_api_context', { projectId: 'outside', sequenceId: 'other' });
   assert.equal(otherProject.error.code, 'PREMIERE_CHANGED');
   const raw = async (memberId, target, parameters) => call('premiere_api_apply_actions', { actions: [{ memberId, target, parameters }] });
@@ -180,6 +225,22 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
   assert.equal(writes.at(-1).sequenceId, 'work');
   assert.deepEqual(trimAttempts, [trimAttempts[0], trimAttempts[0]]);
   assert.equal(trimAttempts[0].operationId, trim.operationId);
+  lease = randomUUID();
+  await turn();
+  assert.equal((await call(readWorkName, audioTrack)).sequenceId, 'work');
+  assert.equal((await call('premiere_prepare_working_copy')).id, 'work');
+  assert.equal(duplicates, 2);
+  const newChat = randomUUID();
+  await turn({ chatId: newChat });
+  assert.equal((await call(readWorkName, audioTrack)).error.code, 'WORKING_COPY_REQUIRED');
+  await turn({ session: 'restarted' });
+  assert.equal((await call(readWorkName, audioTrack)).error.code, 'WORKING_COPY_REQUIRED');
+  await turn({ backupsInBin: false });
+  assert.equal((await call('premiere_prepare_working_copy', { newTask: true })).id, 'work-variant');
+  assert.equal((await call('premiere_prepare_working_copy', { newTask: true })).id, 'work-variant');
+  assert.deepEqual(organized.at(-1),
+    { type: 'move_item', itemId: 'backup-variant-item', expectedParentBinId: 'root', destinationBinId: 'source-bin' });
+  assert.equal(duplicates, 4);
   assert.deepEqual(await call('premiere_project_close', { confirm: true }), { jobId: 'close-job' });
   assert.equal((await call('premiere_get_project')).error.code, 'PREMIERE_CHANGED');
   assert.equal((await call('premiere_api_get_job', { jobId: 'other-job' })).error.code, 'PREMIERE_CHANGED');
@@ -191,7 +252,7 @@ test('panel tools bind transcripts and edits to the current turn and a separate 
   assert.equal((await call(trimName, trim)).error.code, 'NO_ACTIVE_SEQUENCE');
   await rm(leaseFile);
   assert.equal((await call(trimName, trim)).error.code, 'TURN_ENDED');
-  assert.equal(writes.length, 6);
+  assert.equal(writes.length, 8);
 });
 
 test('cut ranges retain exact frame-aligned source segments and reject overlaps', async () => {
@@ -203,4 +264,32 @@ test('cut ranges retain exact frame-aligned source segments and reject overlaps'
   assert.throws(() => retainedRanges(0n, 100n, 10n,
     [{ startTicks: '30', endTicks: '50' }, { startTicks: '40', endTicks: '60' }]), { code: 'INVALID_CUT_RANGES' });
   assert.throws(() => retainedRanges(0n, 100n, 10n, [{ startTicks: '0', endTicks: '100' }]), { code: 'EMPTY_CUT' });
+});
+
+test('follow-up cuts plan exact source ranges across clips already split on WORK', async () => {
+  const { planPairedCuts } = await import('../mcp/chat-premiere-tools.mjs');
+  const clips = [['0', '30', '10', '40', 1, false, 'media'], ['30', '80', '60', '110', 1, false, 'media'],
+    ['80', '100', '150', '170', 1, false, 'media']];
+  const result = planPairedCuts(clips, '10', [
+    { startTicks: '20', endTicks: '40' }, { startTicks: '60', endTicks: '70' }, { startTicks: '80', endTicks: '100' },
+  ]);
+  assert.deepEqual(result.flatMap(clip => clip.keep.map(segment =>
+    [segment.origin, segment.destination, segment.outputEnd, segment.sourceIn, segment.sourceOut])), [
+    [0n, 0n, 20n, 10n, 30n], [30n, 20n, 40n, 70n, 90n], [110n, 40n, 50n, 100n, 110n],
+  ]);
+  assert.deepEqual(result[2].keep, []);
+  assert.throws(() => planPairedCuts([clips[0], clips[2]], '10', [{ startTicks: '0', endTicks: '10' }]),
+    { code: 'CUT_LAYOUT_UNSUPPORTED' });
+});
+
+test('paired cut verification accepts Premiere 26.5 zero for non-reversed clips', async () => {
+  const { cutClipSignature } = await import('../mcp/chat-premiere-tools.mjs');
+  const expected = ['0', '30', '10', '40', 1, false, 'media'];
+  const native = ['0', '30', '10', '40', 1, 0, 'media'];
+  assert.equal(cutClipSignature([native]), cutClipSignature([expected]));
+  native[5] = 1;
+  assert.notEqual(cutClipSignature([native]), cutClipSignature([expected]));
+  native[5] = 0;
+  native[3] = '41';
+  assert.notEqual(cutClipSignature([native]), cutClipSignature([expected]));
 });

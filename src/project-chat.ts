@@ -23,6 +23,13 @@ export interface ChatMessage {
   status?: 'running' | 'interrupted' | 'failed' | 'complete';
 }
 export interface ChatChoice { id: string; title: string; updated: number; agent?: ChatAgent }
+interface BackupCleanupView {
+  status: 'checking' | 'preview' | 'empty' | 'removing' | 'removed' | 'changed' | 'references-unavailable' | 'failed';
+  entries?: { id: string; name: string }[];
+  token?: string;
+  expiresAt?: number;
+  removed?: number;
+}
 export interface ChatView {
   version: 1;
   bridgeId: string;
@@ -31,8 +38,10 @@ export interface ChatView {
   updated: number;
   online: boolean;
   reason?: string;
-  preferences?: { agent: ChatAgent; claudeEnabled?: boolean; status: Record<ChatAgent, AgentStatus> };
+  preferences?: { agent: ChatAgent; claudeEnabled?: boolean; backupsInBin?: boolean; status: Record<ChatAgent, AgentStatus> };
   agent?: ChatAgent;
+  workSequence?: string;
+  backupCleanup?: BackupCleanupView | null;
   conversations: ChatChoice[];
   selected: string | null;
   messages: ChatMessage[];
@@ -47,11 +56,14 @@ export interface ChatRequest {
   session: string;
   scope?: Pick<ChatScope, 'path' | 'id'>;
   expiresAt: number;
-  action: 'new' | 'select' | 'send' | 'retry' | 'stop' | 'connect-agent' | 'choose-agent';
+  action: 'new' | 'select' | 'send' | 'retry' | 'stop' | 'connect-agent' | 'choose-agent' |
+    'set-backup-folder' | 'preview-backups' | 'cleanup-backups';
   agent?: ChatAgent;
   chatId?: string;
   text?: string;
   retryOf?: string;
+  backupsInBin?: boolean;
+  cleanupToken?: string;
 }
 
 export function sameChatScope(a: Pick<ChatScope, 'id' | 'path'> | null | undefined,
@@ -64,7 +76,13 @@ export function parseChatRequest(raw: unknown, id: string, bridgeId: string, ses
   const r = raw as ChatRequest;
   if (r.version !== 1 || !UUID_PATTERN.test(id) || r.id !== id || r.bridgeId !== bridgeId || r.session !== session ||
     !Number.isSafeInteger(r.expiresAt) || r.expiresAt < now || r.expiresAt > now + 30000) return null;
-  if (r.action !== 'retry' && r.retryOf !== undefined) return null;
+  if (r.action !== 'retry' && r.retryOf !== undefined ||
+      r.action !== 'set-backup-folder' && r.backupsInBin !== undefined ||
+      r.action !== 'cleanup-backups' && r.cleanupToken !== undefined) return null;
+  if (r.action === 'set-backup-folder') {
+    return typeof r.backupsInBin === 'boolean' && r.scope === undefined && r.text === undefined &&
+      r.chatId === undefined && r.agent === undefined ? r : null;
+  }
   if (r.action === 'connect-agent' || r.action === 'choose-agent') {
     return (r.agent === 'codex' || r.agent === 'claude') && r.scope === undefined &&
       r.text === undefined && r.chatId === undefined ? r : null;
@@ -72,6 +90,9 @@ export function parseChatRequest(raw: unknown, id: string, bridgeId: string, ses
   if (r.agent !== undefined || !r.scope || typeof r.scope.path !== 'string' || r.scope.path.length > 4096 ||
     !r.scope.path || /[\u0000]/.test(r.scope.path) ||
     typeof r.scope.id !== 'string' || !r.scope.id || r.scope.id.length > 128) return null;
+  if (r.action === 'preview-backups' || r.action === 'cleanup-backups')
+    return r.text === undefined && r.chatId === undefined && (r.action === 'preview-backups' ||
+      typeof r.cleanupToken === 'string' && UUID_PATTERN.test(r.cleanupToken)) ? r : null;
   if (r.action === 'new' && r.chatId === undefined && r.text === undefined) return r;
   if (r.action === 'send' && typeof r.text === 'string' && r.text.trim() &&
     utf8ByteLength(r.text) <= 12000 &&
@@ -155,6 +176,9 @@ export class ProjectChatPanel {
   private serviceView?: ChatView;
   private settingsOpen = false;
   private folder?: ChatFolder;
+  private dismissedBackupToken?: string;
+  private renderedBackupToken?: string;
+  private backupError = '';
   private pending?: { id: string; action: ChatRequest['action']; created: number; settings: boolean };
   private pendingSends = new Map<string, PendingSend>();
   private renderedTranscript?: { key: string; messages: DisplayMessage[]; lastBody?: HTMLElement };
@@ -217,6 +241,20 @@ export class ProjectChatPanel {
       this.enterToSend = !this.enterToSend;
       try { this.preferences?.setItem(ENTER_TO_SEND_KEY, String(this.enterToSend)); } catch { /* Keep the session choice. */ }
       this.renderKeyboardPreference();
+    });
+    this.element<HTMLButtonElement>('chat-backup-folder').addEventListener('click', () => {
+      const stored = this.serviceView?.preferences?.backupsInBin;
+      if (typeof stored === 'boolean')
+        void this.action('set-backup-folder', undefined, undefined, undefined, undefined, { backupsInBin: !stored });
+    });
+    this.wireControl('chat-backup-preview', () => void this.action('preview-backups'));
+    this.wireControl('chat-backup-cancel', () => {
+      this.dismissedBackupToken = this.view?.backupCleanup?.token;
+      this.controls();
+    });
+    this.wireControl('chat-backup-confirm', () => {
+      const plan = this.currentBackupPlan();
+      if (plan) void this.action('cleanup-backups', undefined, undefined, undefined, undefined, { cleanupToken: plan.token });
     });
     this.wireControl('chat-retry', () => {
       const prompt = this.view?.agent === 'codex' ? retryableMessage(this.view.messages) : undefined;
@@ -357,6 +395,7 @@ export class ProjectChatPanel {
       const scope = await this.project();
       if (!this.active) return;
       if (!sameChatScope(scope, this.scope) && (scope || this.scope)) {
+        this.backupError = '';
         const input = this.element<HTMLTextAreaElement>('chat-input');
         if (this.scope) this.drafts.set(this.scopeKey, input.value);
         input.value = scope ? this.drafts.get(JSON.stringify([scope.path, scope.id])) ?? '' : '';
@@ -384,7 +423,10 @@ export class ProjectChatPanel {
               this.view = view;
             }
             if (this.pending && (matched || this.pending.settings) && view.receipt?.id === this.pending.id) {
-              if (view.receipt.error) this.error = view.receipt.error;
+              if (view.receipt.error) {
+                if (this.pending.action.includes('backup')) this.backupError = view.receipt.error;
+                else this.error = view.receipt.error;
+              }
               this.pending = undefined;
             }
           }
@@ -396,8 +438,10 @@ export class ProjectChatPanel {
     if (send && Date.now() - send.created > 30000)
       this.restoreSend(this.scopeKey, send, 'The chat service did not acknowledge the message. Check your history before trying again.');
     if (this.pending && Date.now() - this.pending.created > 30000) {
+      const backupAction = this.pending.action.includes('backup');
       this.pending = undefined;
-      this.error = 'The chat service did not acknowledge the request. Check your history before trying again.';
+      if (backupAction) this.backupError = 'The chat service did not acknowledge the backup request.';
+      else this.error = 'The chat service did not acknowledge the request. Check your history before trying again.';
     }
     this.render();
     this.timer = setTimeout(() => void this.poll(), 350);
@@ -455,6 +499,7 @@ export class ProjectChatPanel {
         : replyDiagnostic(view?.messages[view.messages.length - 1], view?.agent ?? 'codex'));
     this.reportNotice(notice);
     const preferences = this.serviceView?.preferences;
+    this.renderBackups(pending || busy);
     for (const agent of Object.keys(CHAT_AGENTS) as ChatAgent[]) {
       const status = this.agentStatus(agent);
       const selected = preferences?.agent === agent && (!this.view?.selected || this.view?.agent === agent);
@@ -478,6 +523,54 @@ export class ProjectChatPanel {
           : status === 'connecting' ? 'Signing in…' : 'Connect');
 
     }
+  }
+
+  private currentBackupPlan(): BackupCleanupView | undefined {
+    const plan = this.view?.backupCleanup;
+    return plan?.token && plan.token !== this.dismissedBackupToken &&
+      (plan.expiresAt ?? 0) > Date.now() ? plan : undefined;
+  }
+
+  private renderBackups(busy: boolean): void {
+    const preference = this.serviceView?.preferences?.backupsInBin;
+    const setting = this.element<HTMLButtonElement>('chat-backup-folder');
+    setting.disabled = busy || !this.settingsAvailable || typeof preference !== 'boolean';
+    setting.setAttribute('aria-checked', String(preference !== false));
+    const state = this.projectAvailable ? this.view?.backupCleanup : undefined;
+    const plan = this.projectAvailable ? this.currentBackupPlan() : undefined;
+    const blocked = busy || !this.projectAvailable || typeof preference !== 'boolean' ||
+      state?.status === 'checking' || state?.status === 'removing';
+    this.setControl('chat-backup-preview', blocked || !!plan);
+    this.setControl('chat-backup-confirm', blocked || !plan);
+    this.setControl('chat-backup-cancel', blocked || !plan);
+    this.element('chat-backup-plan').style.display = plan ? 'block' : 'none';
+    if (this.renderedBackupToken !== plan?.token) {
+      this.renderedBackupToken = plan?.token;
+      const list = this.element('chat-backup-list');
+      list.textContent = '';
+      for (const { name } of plan?.entries ?? []) {
+        const row = document.createElement('li');
+        row.textContent = name;
+        list.appendChild(row);
+      }
+    }
+    const count = state?.removed ?? 0;
+    const labels: Record<BackupCleanupView['status'], string> = {
+      checking: 'Checking for older backups…',
+      preview: plan ? 'Review the backups below before removing them.' : '',
+      empty: 'No older backups from this Premiere session are eligible.',
+      removing: 'Removing selected backups…',
+      removed: count === 1 ? 'Removed 1 backup.' : 'Removed ' + count + ' backups.',
+      changed: 'Backup eligibility changed. Preview again.',
+      'references-unavailable': count
+        ? 'Removed ' + count + ' before Premiere could no longer verify backup references.'
+        : 'Premiere could not confirm the backup is unused. The backup was kept.',
+      failed: count ? 'Removed ' + count + ' before Premiere stopped confirming changes. Preview again.' :
+        'Premiere could not confirm the backup operation. Preview again.',
+    };
+    const status = this.element('chat-backup-status');
+    const label = this.backupError || (state ? labels[state.status] : '');
+    if (status.textContent !== label) status.textContent = label;
   }
 
   private replyActivity(): string {
@@ -507,14 +600,16 @@ export class ProjectChatPanel {
   }
 
   private async action(action: ChatRequest['action'], chatId = this.view?.selected ?? undefined, text?: string,
-    agent?: ChatAgent, retryOf?: string): Promise<void> {
-    const settings = action === 'connect-agent' || action === 'choose-agent';
+    agent?: ChatAgent, retryOf?: string, backup?: Pick<ChatRequest, 'backupsInBin' | 'cleanupToken'>): Promise<void> {
+    const settings = action === 'connect-agent' || action === 'choose-agent' || action === 'set-backup-folder';
+    const backupAction = action.includes('backup');
     if ((settings ? !this.settingsAvailable : action === 'send' || action === 'retry' ? !this.available : !this.projectAvailable) ||
       this.pending || this.pendingSend || !this.folder || !this.bridgeId || !this.session) return;
     const scope = this.scope;
     const key = this.scopeKey;
     this.closeHistory();
-    this.error = '';
+    if (backupAction) this.backupError = '';
+    else this.error = '';
     const getRandomValues = globalThis.crypto?.getRandomValues?.bind(globalThis.crypto);
     // This ID correlates responses inside owner-only storage, not authentication.
     const bytes = getRandomValues ? getRandomValues(new Uint8Array(16))
@@ -541,10 +636,11 @@ export class ProjectChatPanel {
       const req: ChatRequest = {
         version: 1, id, bridgeId: this.bridgeId, session: this.session, expiresAt: began + 30000, action,
         ...(!settings && scope ? { scope: { id: scope.id, path: scope.path } } : {}),
-        ...(!settings && action !== 'new' && chatId ? { chatId } : {}),
+        ...(!settings && !backupAction && action !== 'new' && chatId ? { chatId } : {}),
         ...(settings && agent ? { agent } : {}),
         ...(text !== undefined ? { text } : {}),
         ...(retryOf !== undefined ? { retryOf } : {}),
+        ...backup,
       };
       if (!parseChatRequest(req, id, this.bridgeId, this.session, began)) throw new Error('Invalid chat request');
       draft = await folder.createFile('project-chat-request-' + id + '.tmp', { overwrite: false });
@@ -556,7 +652,8 @@ export class ProjectChatPanel {
         this.restoreSend(key, send, 'Could not send the chat message.');
       } else if (this.pending?.id === id) {
         this.pending = undefined;
-        this.error = 'Could not send the chat request.';
+        if (backupAction) this.backupError = 'Could not send the backup request.';
+        else this.error = 'Could not send the chat request.';
       }
       this.render();
     }
@@ -610,6 +707,13 @@ export class ProjectChatPanel {
         });
         history.appendChild(control);
       }
+    }
+    const work = this.element('chat-work');
+    const workLabel = view?.workSequence ? 'Working sequence: ' + view.workSequence : '';
+    if (work.textContent !== workLabel) {
+      work.textContent = workLabel;
+      work.setAttribute('title', workLabel);
+      work.style.display = workLabel ? 'block' : 'none';
     }
     this.renderTranscript(view);
     this.controls();

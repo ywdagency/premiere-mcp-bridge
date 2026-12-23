@@ -86,6 +86,37 @@
             <span class="keyboard-check" aria-hidden="true"></span>
           </button>
         </section>
+        <section class="settings-group" aria-labelledby="backups-title">
+          <h3 id="backups-title">Backups</h3>
+          <button type="button" id="chat-backup-folder" class="keyboard-row" role="checkbox" aria-checked="true"
+            aria-labelledby="chat-backup-folder-label" aria-describedby="chat-backup-folder-help" disabled>
+            <span class="keyboard-copy">
+              <strong id="chat-backup-folder-label">Store backups in MCP Backups</strong>
+              <span id="chat-backup-folder-help">When off, new backups go beside the source sequence.</span>
+            </span>
+            <span class="keyboard-check" aria-hidden="true"></span>
+          </button>
+          <div class="controls">
+            <div class="control control-backup-preview" data-disabled="true">
+              <button type="button" id="chat-backup-preview" disabled>Clean up old backups</button>
+              <span class="control-face" aria-hidden="true">Clean up old backups</span>
+            </div>
+          </div>
+          <p class="backup-status" id="chat-backup-status" role="status"></p>
+          <div class="backup-plan" id="chat-backup-plan" style="display: none">
+            <ul id="chat-backup-list" aria-label="Backups to remove"></ul>
+            <div class="controls">
+              <div class="control control-backup-confirm" data-disabled="true">
+                <button type="button" id="chat-backup-confirm" disabled>Remove backups</button>
+                <span class="control-face" aria-hidden="true">Remove backups</span>
+              </div>
+              <div class="control control-backup-cancel" data-disabled="true">
+                <button type="button" id="chat-backup-cancel" disabled>Cancel</button>
+                <span class="control-face" aria-hidden="true">Cancel</span>
+              </div>
+            </div>
+          </div>
+        </section>
         <section class="settings-group" aria-labelledby="bridge-title">
           <header class="settings-header">
             <h3 id="bridge-title">Bridge</h3>
@@ -114,6 +145,7 @@
       </section>
 
       <section id="project-chat" class="project-chat" aria-label="Project chat">
+        <p id="chat-work" class="chat-work" style="display: none"></p>
         <div class="chat-transcript" id="chat-transcript" aria-live="polite" aria-label="Chat history"></div>
         <div class="chat-composer" id="chat-composer">
           <div class="chat-input-frame">

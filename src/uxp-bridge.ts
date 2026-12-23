@@ -7,6 +7,8 @@ import {
   BridgeMarker,
   BRIDGE_VERSION,
   MARKER_FILE,
+  OPERATION_JOURNAL,
+  OPERATION_RECEIPT_PATTERN,
   MAX_REQUEST_BYTES,
   MAX_RESPONSE_BYTES,
   parseMarker,
@@ -27,12 +29,15 @@ import { PremiereControl } from './premiere-control';
 export interface UxpFile {
   name: string;
   isFile: boolean;
+  isFolder?: boolean;
+  moveTo?(folder: UxpFolder, options: { overwrite: boolean }): Promise<void>;
   read(): Promise<string>;
   write(text: string): Promise<number>;
   delete(): Promise<void>;
 }
 export interface UxpFolder {
   getEntries(): Promise<UxpFile[]>;
+  createFolder?(name: string): Promise<UxpFolder>;
   createFile(name: string, options?: { overwrite: boolean }): Promise<UxpFile>;
   renameEntry(file: UxpFile, name: string, options?: { overwrite: boolean }): Promise<void>;
 }
@@ -44,6 +49,7 @@ export class UxpBridge {
   private generation = 0;
   private pending?: Promise<void>;
   private polling = false;
+  private readonly journalFolders = new WeakMap<UxpFolder, Map<string, UxpFolder>>();
   private activeRequest?: ReadRequest;
   private pathCounter = 0;
   private fileAuthorizationQueue: Promise<void> = Promise.resolve();
@@ -108,7 +114,44 @@ export class UxpBridge {
     }, 250);
   }
 
-  private async execute(request: ReadRequest, folder: UxpFolder): Promise<Record<string, unknown>> {
+  private async subfolder(folder: UxpFolder, name: string): Promise<UxpFolder> {
+    let children = this.journalFolders.get(folder);
+    if (!children) {
+      children = new Map();
+      this.journalFolders.set(folder, children);
+    }
+    const cached = children.get(name);
+    if (cached) return cached;
+    const entry = (await folder.getEntries()).find(item => item.name === name);
+    if (entry && !entry.isFolder)
+      throw new BridgeError('UNSAFE_BRIDGE_PATH', 'The operation journal path is not a folder.');
+    const child = entry ? entry as unknown as UxpFolder : await folder.createFolder!(name);
+    children.set(name, child);
+    return child;
+  }
+
+  private async receiptFolder(folder: UxpFolder, operationId: string): Promise<UxpFolder> {
+    if (!folder.createFolder) return folder;
+    const journal = await this.subfolder(folder, OPERATION_JOURNAL);
+    return this.subfolder(journal, operationId.slice(0, 2));
+  }
+
+  private async migrateReceipts(folder: UxpFolder, entries: UxpFile[], generation: number): Promise<void> {
+    if (!folder.createFolder) return;
+    const legacy = entries.filter(item => item.isFile && item.moveTo && OPERATION_RECEIPT_PATTERN.test(item.name));
+    for (const item of legacy.slice(0, 8)) {
+      if (generation !== this.generation) return;
+      const id = OPERATION_RECEIPT_PATTERN.exec(item.name)![1];
+      if (!UUID_PATTERN.test(id)) continue;
+      try {
+        const journal = await this.receiptFolder(folder, id);
+        if (generation !== this.generation) return;
+        await item.moveTo!(journal, { overwrite: false });
+      } catch { /* A failed migration leaves the original receipt available for recovery. */ }
+    }
+  }
+
+  private async execute(request: ReadRequest, folder: UxpFolder, entries?: UxpFile[]): Promise<Record<string, unknown>> {
     const handler = createDispatcher(this.host, this.control, this.api);
     const dispatch = async (request: ReadRequest) => {
       this.activeRequest = request;
@@ -135,9 +178,13 @@ export class UxpBridge {
           : value;
     const args = stable(request.args);
     const payload = JSON.stringify({ command: request.command, args });
-    const previous = (await folder.getEntries()).find(
-      (entry) => entry.isFile && entry.name === name,
-    );
+    const journal = await this.receiptFolder(folder, operationId);
+    const legacy = ((journal !== folder && entries) || await folder.getEntries()).find(entry => entry.isFile && entry.name === name);
+    const stored = journal === folder ? undefined :
+      (await journal.getEntries()).find(entry => entry.isFile && entry.name === name);
+    if (legacy && stored) throw new BridgeError('OPERATION_OUTCOME_UNKNOWN',
+      'Two operation receipts exist. Inspect the original result before another write.');
+    const previous = stored ?? legacy;
     if (previous) {
       try {
         const text = await previous.read();
@@ -177,7 +224,7 @@ export class UxpBridge {
       state: 'started',
     };
     // Claim durably BEFORE entering Premiere. Completed receipts are never automatically deleted.
-    const claim = await folder.createFile(name, { overwrite: false });
+    const claim = await journal.createFile(name, { overwrite: false });
     await claim.write(JSON.stringify(receipt));
     let outcome:
       | { ok: true; result: Record<string, unknown> }
@@ -197,9 +244,9 @@ export class UxpBridge {
               },
       };
     }
-    const temporary = await folder.createFile(`operation-${operationId}.tmp`, { overwrite: true });
+    const temporary = await journal.createFile(`operation-${operationId}.tmp`, { overwrite: true });
     await temporary.write(JSON.stringify({ ...receipt, state: 'completed', outcome }));
-    await folder.renameEntry(temporary, name, { overwrite: true });
+    await journal.renameEntry(temporary, name, { overwrite: true });
     if (!outcome.ok) throw new BridgeError(outcome.error.code, outcome.error.message, outcome.error.diagnostics);
     return outcome.result;
   }
@@ -327,9 +374,8 @@ export class UxpBridge {
     this.polling = true;
     try {
       const entries = await folder.getEntries();
-      for (const file of entries
-        .filter((entry) => entry.isFile && REQUEST_FILE_PATTERN.test(entry.name))
-        .slice(0, 32)) {
+      const requests = entries.filter((entry) => entry.isFile && REQUEST_FILE_PATTERN.test(entry.name)).slice(0, 32);
+      for (const file of requests) {
         if (generation !== this.generation) return;
         const id = REQUEST_FILE_PATTERN.exec(file.name)![1];
         if (!UUID_PATTERN.test(id)) continue;
@@ -341,7 +387,7 @@ export class UxpBridge {
           const request = parseRequest(JSON.parse(text), marker.bridgeId);
           if (request.id !== id)
             throw new BridgeError('INVALID_REQUEST', 'Request filename and ID do not match.');
-          const result = await this.execute(request, folder);
+          const result = await this.execute(request, folder, entries);
           if (
             request.expiresAt <= Date.now() &&
             COMMAND_LIST.find((entry) => entry.command === request.command)!.readOnly
@@ -389,6 +435,7 @@ export class UxpBridge {
         // The server may already have removed this request after consuming the response.
         await file.delete().catch(() => {});
       }
+      if (!requests.length) await this.migrateReceipts(folder, entries, generation);
     } catch {
       this.stop();
       this.report(

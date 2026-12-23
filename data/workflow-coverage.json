@@ -1,8 +1,8 @@
 {
-  "auditedAt": "2026-11-14",
+  "auditedAt": "2026-12-03",
   "adobeDocsCommit": "ffa53e0dab56c421ef2ac665b66ed370e3a1d675",
   "adobeSamplesCommit": "ad89029bb8d587b58f8e9a86292b0aa0159dc4f4",
-  "scope": "Workflow coverage supplements per-member routing. No new native checks or UI parity are claimed.",
+  "scope": "Reviewed workflow coverage supplements official per-member routing. Standalone and panel-only routes are distinguished. Native evidence names prior checks rather than establishing a new live check.",
   "workflows": [
     {
       "id": "full-source-render-batch",
@@ -77,11 +77,25 @@
     },
     {
       "id": "full-caption-text-authoring",
-      "members": [],
-      "exposedTools": [],
+      "members": [
+        "Sequence#getCaptionTrackCount",
+        "Sequence#getCaptionTrack",
+        "CaptionTrack#getTrackItems"
+      ],
+      "exposedTools": [
+        "premiere_api_read"
+      ],
       "implementation": "not-established-by-audited-dom",
-      "nativeVerification": "not-run",
-      "missing": "Caption inventory/mute/naming routes do not establish full text authoring."
+      "nativeVerification": "Caption track count verified on Premiere 26.5. Cue text and authoring have not been established.",
+      "missing": "Caption inventory/mute/naming routes do not establish full text authoring.",
+      "title": "Caption tracks and full subtitle text",
+      "aliases": [
+        "caption",
+        "subtitles",
+        "srt",
+        "subtitl"
+      ],
+      "report": "docs/live-verification-26.5.md"
     },
     {
       "id": "mask-drawing-and-tracking",
@@ -98,6 +112,382 @@
       "implementation": "not-established-by-audited-dom",
       "nativeVerification": "not-run",
       "missing": "Multicam identification does not establish a documented camera-switch operation."
+    },
+    {
+      "id": "describe-timeline",
+      "title": "Describe a timeline",
+      "steps": [
+        { "tool": "premiere_get_active_sequence", "purpose": "Read the exact active sequence ID and timebase." },
+        { "tool": "premiere_get_sequence_clips", "purpose": "Read timeline and source ranges with the sequence ID, mediaType and optional trackIndex. Follow page.nextOffset to finish the inventory." }
+      ],
+      "aliases": [
+        "timeline range",
+        "record range",
+        "source in out",
+        "track filter",
+        "stable clip ids"
+      ],
+      "members": [
+        "Sequence#getVideoTrack",
+        "Sequence#getAudioTrack",
+        "VideoTrack#getTrackItems",
+        "AudioTrack#getTrackItems",
+        "Markers#getMarkers"
+      ],
+      "exposedTools": [
+        "premiere_get_sequence_clips",
+        "premiere_get_active_sequence",
+        "premiere_api_context",
+        "premiere_api_read"
+      ],
+      "implementation": "composable",
+      "nativeVerification": "AV clip ranges and sequence reads verified on Premiere 26.5.",
+      "missing": "No single aggregate command. The convenience read uses the active sequence. Explicit-ID native reads can inspect other sequences. ProjectItem IDs identify sources; clip locators and native handles are not persistent instance IDs.",
+      "report": "docs/live-verification-26.5.md"
+    },
+    {
+      "id": "timeline-transitions",
+      "title": "Inspect and edit transitions",
+      "aliases": [
+        "transition",
+        "dissolve",
+        "duration",
+        "alignment"
+      ],
+      "members": [
+        "VideoTrack#getTrackItems",
+        "AudioTrack#getTrackItems",
+        "TransitionFactory.getVideoTransitionMatchNames",
+        "VideoClipTrackItem#createAddVideoTransitionAction",
+        "VideoClipTrackItem#createRemoveVideoTransitionAction"
+      ],
+      "exposedTools": [
+        "premiere_api_read",
+        "premiere_api_apply_actions"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "Video transition match names were read on Premiere 26.5.",
+      "missing": "A typed inventory of existing transition instances, audio transitions and full alignment/property editing have not been established. Video add/remove contracts are routed."
+    },
+    {
+      "id": "clip-transcript",
+      "title": "Read, generate or import a clip transcript",
+      "aliases": [
+        "transcribe audio",
+        "speech to text",
+        "word timestamps",
+        "set transcription"
+      ],
+      "members": [
+        "Transcript.exportToJSON",
+        "Transcript.hasTranscript",
+        "Transcript.transcribeClipProjectItem",
+        "Transcript.querySupportedLanguages",
+        "Transcript.isLanguagePackAvailable",
+        "Transcript.importFromJSON",
+        "Transcript.createImportTextSegmentsAction"
+      ],
+      "exposedTools": [
+        "premiere_api_read",
+        "premiere_api_load_text",
+        "premiere_api_apply_actions",
+        "premiere_api_start_job",
+        "premiere_api_get_job"
+      ],
+      "panelOnlyTools": [
+        "premiere_read_clip_transcript"
+      ],
+      "implementation": "routed",
+      "nativeVerification": "Existing words and segments verified on Premiere 26.5. Generation and import lack a recorded native success.",
+      "missing": "Adobe exposes generation from 26.5. Import and generation target the clip source and respect source-ownership restrictions. These commands do not create a caption track.",
+      "report": "docs/live-verification-26.5.md"
+    },
+    {
+      "id": "silence-and-audio-levels",
+      "title": "Find silence and cut pauses",
+      "steps": [
+        { "tool": "premiere_list_audio_clips", "purpose": "Read the active audio clip locator and its source and timeline ranges." },
+        { "tool": "premiere_read_clip_transcript", "purpose": "Read existing word timestamps, map source gaps to timeline ticks and stop if the transcript or timing cannot support the cut." },
+        { "tool": "premiere_prepare_working_copy", "purpose": "For a requested edit, prepare or reuse the chat's verified WORK and retained BACKUP." },
+        { "tool": "premiere_apply_working_cuts", "purpose": "Submit explicit nonoverlapping frame-aligned ranges on supported synchronized 1x clips. Read back WORK to verify the cut." }
+      ],
+      "aliases": [
+        "ripple delete silence",
+        "remove silence",
+        "cut pauses",
+        "audio levels",
+        "waveform",
+        "loudness"
+      ],
+      "members": [
+        "Transcript.exportToJSON",
+        "SequenceEditor#createCloneTrackItemAction",
+        "SequenceEditor#createRemoveItemsAction"
+      ],
+      "exposedTools": [
+        "premiere_api_read",
+        "premiere_api_apply_actions",
+        "premiere_move_clip",
+        "premiere_trim_clip"
+      ],
+      "panelOnlyTools": [
+        "premiere_list_audio_clips",
+        "premiere_read_clip_transcript",
+        "premiere_prepare_working_copy",
+        "premiere_apply_working_cuts"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "Frame-aligned cuts derived from an existing word transcript and follow-up edits on one WORK were verified locally.",
+      "missing": "The panel cut tool takes explicit ranges on supported synchronized clips. Transcript gaps are not acoustic measurements. The audited Premiere DOM does not expose an equivalent native audio level analysis or acoustic ripple command.",
+      "report": "docs/release/candidate-0.4.20.md"
+    },
+    {
+      "id": "scene-edit-detection",
+      "title": "Detect scene edits",
+      "aliases": [
+        "shot detection",
+        "find cuts",
+        "scene edit"
+      ],
+      "members": [
+        "SequenceUtils.performSceneEditDetectionOnSelection"
+      ],
+      "exposedTools": [
+        "premiere_api_start_job",
+        "premiere_api_get_job"
+      ],
+      "implementation": "routed",
+      "nativeVerification": "No recorded successful native job.",
+      "missing": "The job consumes a selection and the bridge requires an active editable WORK sequence. Choose the operation deliberately."
+    },
+    {
+      "id": "sequence-frame-preview",
+      "title": "Export frames and build thumbnails",
+      "steps": [
+        { "tool": "premiere_get_file_access", "purpose": "Check for a granted folder for the requested output file." },
+        { "tool": "premiere_api_context", "purpose": "Read the target sequence handle and exact project ID." },
+        { "tool": "premiere_api_start_job", "memberId": "Exporter.exportSequenceFrame", "purpose": "Submit the exact frame time and a new grant-relative output path using the native signature." },
+        { "tool": "premiere_api_get_job", "purpose": "Poll the returned jobId and check the requested output file before claiming completion." }
+      ],
+      "aliases": [
+        "get image",
+        "get thumbnails",
+        "contact sheet",
+        "graded frame",
+        "jpeg"
+      ],
+      "members": [
+        "Exporter.exportSequenceFrame"
+      ],
+      "exposedTools": [
+        "premiere_get_file_access",
+        "premiere_api_context",
+        "premiere_api_start_job",
+        "premiere_api_get_job"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "A single 320x180 PNG file was verified on Premiere 26.5.",
+      "missing": "The native job produces a file in a granted folder. No MCP image or grid is returned. Grids and ROI require separate processing. Adobe fixed internal queuing of consecutive frame exports in 27.0.",
+      "report": "docs/live-verification-26.5.md"
+    },
+    {
+      "id": "clip-effects-and-grade",
+      "title": "Inspect color and clip effects",
+      "aliases": [
+        "describe grade",
+        "lumetri",
+        "color management",
+        "cdl",
+        "ofx",
+        "copy attributes",
+        "effect order"
+      ],
+      "members": [
+        "VideoClipTrackItem#getComponentChain",
+        "AudioClipTrackItem#getComponentChain",
+        "VideoComponentChain#createInsertComponentAction",
+        "VideoComponentChain#createRemoveComponentAction",
+        "AudioComponentChain#createInsertComponentAction",
+        "ComponentParam#getStartValue",
+        "ComponentParam#getKeyframeListAsTickTimes",
+        "ProjectColorSettings#getGraphicsWhiteLuminance"
+      ],
+      "exposedTools": [
+        "premiere_api_read",
+        "premiere_api_apply_actions"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "Reading the video effect chain, adding a video effect at the end of the chain, parameter changes and keyframes were verified on Premiere 26.5.",
+      "missing": "The adapter exposes parameters and component actions. There is no established full color graph, CDL or general Copy Attributes route. Reordering with parameter/keyframe preservation is a separate workflow.",
+      "report": "docs/live-verification-26.5.md"
+    },
+    {
+      "id": "input-lut",
+      "title": "Read or assign an input LUT",
+      "aliases": [
+        "list lut",
+        "read dctl",
+        "write dctl",
+        "cube",
+        "lut"
+      ],
+      "members": [
+        "ClipProjectItem#getInputLUTID",
+        "ClipProjectItem#getEmbeddedLUTID",
+        "ClipProjectItem#createSetInputLUTIDAction"
+      ],
+      "exposedTools": [
+        "premiere_api_read",
+        "premiere_api_apply_actions"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "The catalog routes these members. No recorded native end-to-end test.",
+      "missing": "Input LUT IDs are available for media. The audited DOM does not provide global LUT-file management, DCTL, or a complete color-management report."
+    },
+    {
+      "id": "move-trim-and-nesting",
+      "title": "Move, trim or inspect a nested sequence",
+      "aliases": [
+        "move items",
+        "trim generator",
+        "adjustment layer",
+        "decompose in place",
+        "ripple"
+      ],
+      "members": [
+        "VideoClipTrackItem#createMoveAction",
+        "AudioClipTrackItem#createMoveAction",
+        "VideoClipTrackItem#createSetStartAction",
+        "VideoClipTrackItem#createSetEndAction",
+        "ClipProjectItem#getSequence",
+        "SequenceEditor#createRemoveItemsAction"
+      ],
+      "exposedTools": [
+        "premiere_move_clip",
+        "premiere_trim_clip",
+        "premiere_api_read",
+        "premiere_api_apply_actions"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "Aligned moves and bounded trims on WORK have native evidence.",
+      "missing": "The convenience tools operate on one item. Extending or trimming generators/source-less items and Decompose in Place are not established by these actions. Nested references must remain protected.",
+      "report": "docs/release/native-check-0.3.8.md"
+    },
+    {
+      "id": "project-bin-organization",
+      "title": "Organize bins and sort clips by metadata",
+      "steps": [
+        { "tool": "premiere_get_project_items", "purpose": "Read all inventory pages and record item IDs and parentBinIds." },
+        { "tool": "premiere_organize_project", "purpose": "On the requested organization task, create missing bins first. Then move existing items in separate batches using observed parent IDs. Re-read the inventory to verify the result." }
+      ],
+      "aliases": [
+        "camera bins",
+        "rename folder",
+        "xmp"
+      ],
+      "members": [
+        "FolderItem#createRenameBinAction",
+        "FolderItem#createMoveItemAction",
+        "Metadata.getXMPMetadata"
+      ],
+      "exposedTools": [
+        "premiere_get_project_items",
+        "premiere_organize_project",
+        "premiere_api_read"
+      ],
+      "implementation": "composable",
+      "nativeVerification": "Create and move operations were verified on Premiere 26.5 with Bridge 0.4.4.",
+      "missing": "Reading available camera tags and mapping them to bins is a scenario. Camera metadata can be missing or vary by source; organization does not grant asset-editing ownership.",
+      "report": "docs/release/candidate-0.4.4.md"
+    },
+    {
+      "id": "sequence-delivery",
+      "title": "Export a sequence in multiple formats",
+      "aliases": [
+        "quick export",
+        "multi format",
+        "encoder",
+        "remote rendering",
+        "xml",
+        "otio",
+        "aaf"
+      ],
+      "members": [
+        "EncoderManager#exportSequence",
+        "ProjectConverter.exportAsFinalCutProXML",
+        "ProjectConverter.exportAsOpenTimelineIO",
+        "ProjectConverter.exportAAF"
+      ],
+      "exposedTools": [
+        "premiere_api_start_job",
+        "premiere_api_get_job"
+      ],
+      "implementation": "composable",
+      "nativeVerification": "Readable XML and OTIO were verified. A multi-master AME sequence workflow has no recorded end-to-end success.",
+      "missing": "Use one job per output and check each file. AME presets and exports are not the same as a remote render workstation API. Full-source render_batch targets ProjectItems rather than sequence masters.",
+      "report": "docs/release/native-check-0.3.8.md"
+    },
+    {
+      "id": "project-libraries",
+      "title": "Open projects and inspect project library coverage",
+      "aliases": [
+        "project library",
+        "productions",
+        "team projects",
+        "library database"
+      ],
+      "members": [
+        "Project.open",
+        "Project#close",
+        "Project#getSequences"
+      ],
+      "exposedTools": [
+        "premiere_project_open",
+        "premiere_project_close",
+        "premiere_get_sequences"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "Individual project operations have separate native evidence and limits.",
+      "missing": "No documented equivalent to listing or switching Resolve ProjectLibrary instances was identified in the audited DOM. Premiere Productions and Team Projects are application workflows."
+    },
+    {
+      "id": "graphics-templates",
+      "title": "Import After Effects compositions and insert MOGRT",
+      "aliases": [
+        "fusion",
+        "mogrt",
+        "dynamic link",
+        "after effects",
+        "photo album"
+      ],
+      "members": [
+        "Project#importAEComps",
+        "SequenceEditor#insertMogrtFromPath",
+        "new MogrtText"
+      ],
+      "exposedTools": [
+        "premiere_import_ae_comps",
+        "premiere_api_mutate",
+        "premiere_api_construct"
+      ],
+      "implementation": "partial",
+      "nativeVerification": "AE import entry points were probed. The MogrtText constructor was unavailable on Premiere 26.5.",
+      "missing": "Import and graphics insertion do not expose a Fusion graph or Photo Album. Adobe documents single-run MOGRT text support in 27.0; verify it separately.",
+      "report": "docs/release/candidate-0.4.18.md"
+    },
+    {
+      "id": "model-package-management",
+      "title": "Optional platform packages",
+      "aliases": [
+        "extras packages",
+        "install extras",
+        "model download"
+      ],
+      "members": [],
+      "exposedTools": [],
+      "implementation": "no-documented-native-entrypoint-found",
+      "nativeVerification": "Not callable from the audited Premiere DOM.",
+      "missing": "No equivalent of Resolve Extras installation and removal is exposed. Transcription language availability can be queried through its separate native API."
     }
   ],
   "latestNativeReport": "docs/release/native-check-0.4.6.md"

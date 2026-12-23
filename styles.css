@@ -301,7 +301,7 @@ body, p, h2, h3 { margin: 0; }
 .keyboard-row:focus { border-color: var(--accent); outline: none; }
 .keyboard-copy { display: flex; flex-direction: column; min-width: 0; }
 .keyboard-copy strong { font-size: 12px; }
-#chat-enter-help { margin-top: 2px; font-size: 10px; line-height: 15px; color: var(--muted); }
+.keyboard-copy > span { margin-top: 2px; font-size: 10px; line-height: 15px; color: var(--muted); }
 .keyboard-check {
   display: flex;
   align-items: center;
@@ -322,6 +322,21 @@ body, p, h2, h3 { margin: 0; }
   border-width: 0 2px 2px 0;
   transform: translateY(-1px) rotate(45deg);
 }
+.keyboard-row:disabled { opacity: .55; cursor: default; }
+.chat-work {
+  padding: 5px 13px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.control-backup-preview { width: 142px; }
+.control-backup-confirm { width: 116px; }
+.control-backup-cancel { width: 66px; margin-left: 6px; }
+.backup-status, .backup-plan { color: var(--muted); font-size: 11px; line-height: 16px; }
+.backup-status:not(:empty) { margin-top: 6px; }
+.backup-plan ul { margin: 5px 0 0; padding-left: 18px; overflow-wrap: anywhere; }
 .controls { display: flex; flex-direction: row; margin-top: 8px; }
 .controls .action { flex-grow: 1; flex-basis: 0; }
 .controls .action + .action { margin-left: 7px; }

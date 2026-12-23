@@ -9,6 +9,7 @@ import { FileBridge, atomicWrite, prepareBridge, readPrivateJson } from './file-
 import { formatClipPage } from './timecode.mjs';
 import { bridgeCommands, registerBridgeCommands } from './server.mjs';
 import { registerReference } from './reference.mjs';
+import { placeBackup, readChatCopies, workingCopyFor } from './chat-backups.mjs';
 import { createChatNativeScope, retainChatBackup, scopeError as fault, transitionPath } from './chat-native-scope.mjs';
 
 export const CHAT_TOOL_LEASE = 'premiere-chat-tool-turn.json';
@@ -115,7 +116,7 @@ export function retainedRanges(start, end, frame, removals) {
   for (const range of spans) {
     if (range.start < from || range.end > end || range.start >= range.end ||
         (range.start - start) % frame || (range.end - start) % frame)
-      throw fault('INVALID_CUT_RANGES', 'Use disjoint nonempty ranges inside the clip, aligned to the sequence frame grid.');
+      throw fault('INVALID_CUT_RANGES', 'Use disjoint nonempty ranges inside the paired clips, aligned to the sequence frame grid.');
     if (from < range.start) retained.push({ start: from, end: range.start });
     from = range.end;
   }
@@ -140,19 +141,56 @@ async function readTrackClipPage(call, scope, sequenceId, kind, index, offset, l
   return { clips, page };
 }
 
+export function planPairedCuts(clips, rate, removals) {
+  const frame = BigInt(rate);
+  const tracks = clips.map(([start, end, sourceIn, sourceOut, speed, reversed, assetId]) => ({
+    start: BigInt(start), end: BigInt(end), sourceIn: BigInt(sourceIn), sourceOut: BigInt(sourceOut),
+    speed, reversed, assetId, keep: [],
+  })).sort((a, b) => a.start < b.start ? -1 : a.start > b.start ? 1 : 0);
+  if (frame <= 0n || !tracks.length || tracks.some((clip, index) => clip.speed !== 1 || clip.reversed ||
+      !clip.assetId || clip.start < 0n || clip.start >= clip.end || clip.start % frame || clip.end % frame ||
+      clip.end - clip.start !== clip.sourceOut - clip.sourceIn ||
+      index > 0 && tracks[index - 1].end !== clip.start))
+    throw fault('CUT_LAYOUT_UNSUPPORTED', 'The paired clips must be contiguous, forward 1x and frame aligned.');
+  const end = tracks.at(-1).end;
+  const keep = retainedRanges(tracks[0].start, end, frame, removals);
+  let staging = end + frame;
+  let destination = tracks[0].start;
+  let clones = 0;
+  for (const clip of tracks) {
+    for (const span of keep) {
+      const start = span.start > clip.start ? span.start : clip.start;
+      const end = span.end < clip.end ? span.end : clip.end;
+      if (start >= end) continue;
+      const origin = clip.keep.length ? staging : clip.start;
+      if (clip.keep.length) {
+        staging += clip.end - clip.start + frame;
+        clones++;
+      }
+      const length = end - start;
+      clip.keep.push({ origin, start: origin + start - clip.start, end: origin + end - clip.start,
+        sourceIn: clip.sourceIn + start - clip.start, sourceOut: clip.sourceIn + end - clip.start,
+        destination, outputEnd: destination + length });
+      destination += length;
+    }
+  }
+  if ((tracks.length + clones) * 2 > 24)
+    throw fault('CUT_LAYOUT_UNSUPPORTED', 'The edit would exceed the verified clip limit.');
+  return tracks;
+}
+
+export function cutClipSignature(clips) {
+  return JSON.stringify(clips.map(([start, end, sourceIn, sourceOut, speed, reversed, assetId]) =>
+    JSON.stringify([start, end, sourceIn, sourceOut, speed, reversed === 0 ? false : reversed, assetId])).sort());
+}
+
 async function applyPairedCuts(call, verify, scope, workId, removals, markStarted) {
   const { rate, layout } = await sequenceLayout(call, scope.id, workId);
   const populated = layout.filter(track => track.clips.length);
   const video = populated.find(track => track.kind === 'video'), audio = populated.find(track => track.kind === 'audio');
-  if (populated.length !== 2 || video?.clips.length !== 1 || audio?.clips.length !== 1 ||
-      JSON.stringify(video.clips[0]) !== JSON.stringify(audio.clips[0]))
-    throw fault('CUT_LAYOUT_UNSUPPORTED', 'This cut operation requires one synchronized video/audio clip pair.');
-  const [startText, endText, inText, outText, speed, reversed, assetId] = video.clips[0];
-  const [start, end, sourceIn, sourceOut, frame] = [startText, endText, inText, outText, rate].map(BigInt);
-  if (speed !== 1 || reversed || !assetId || frame <= 0n || start < 0n ||
-      start % frame || end % frame || end - start !== sourceOut - sourceIn)
-    throw fault('CUT_LAYOUT_UNSUPPORTED', 'The pair must have matching forward 1x source ranges and frame-aligned bounds.');
-  const keep = retainedRanges(start, end, frame, removals);
+  if (populated.length !== 2 || !video || !audio || JSON.stringify(video.clips) !== JSON.stringify(audio.clips))
+    throw fault('CUT_LAYOUT_UNSUPPORTED', 'This operation requires matching synchronized video and audio clips.');
+  const plans = planPairedCuts(video.clips, rate, removals);
   const pair = [video, audio];
   const { sequence } = await call('api_context', { projectId: scope.id, sequenceId: workId });
   const captions = await nativeRead(call, 'Sequence#getCaptionTrackCount', sequence);
@@ -168,88 +206,91 @@ async function applyPairedCuts(call, verify, scope, workId, removals, markStarte
     if (page.nextOffset !== null) throw fault('CUT_LAYOUT_CHANGED', 'The working track exceeded the bounded clip count.');
     return clips;
   };
-  const locate = (items, position) => {
+  const locate = (items, position, assetId) => {
     const matches = items.filter(clip => clip.start === String(position) && clip.assetId === assetId);
     if (matches.length !== 1) throw fault('CUT_LAYOUT_CHANGED', 'A staging or destination clip could not be identified uniquely.');
     return matches[0];
   };
-  const staging = keep.map((_, i) => start + BigInt(i) * (end - start + frame));
-  const locateSource = items => locate(items, start);
+  const matchesRange = (item, start, end, sourceIn, sourceOut) => item.start === String(start) &&
+    item.end === String(end) && item.sourceIn === String(sourceIn) && item.sourceOut === String(sourceOut);
+  const apply = async (memberId, parameters) => {
+    const { sequence } = await call('api_context', { projectId: scope.id, sequenceId: workId });
+    const editor = await nativeRead(call, 'SequenceEditor.getEditor', null, { sequenceObject: ref(sequence) });
+    await verify();
+    return call('api_apply_actions', { projectId: scope.id, operationId: randomUUID(),
+      actions: [{ memberId, target: editor.$ref, parameters }] });
+  };
   await markStarted();
-  for (const position of staging.slice(1)) {
-    for (const track of pair) {
-      const items = await readTrack(track);
-      if (items.some(clip => clip.start === String(position))) {
-        locate(items, position);
-        continue;
+  for (const clip of plans) {
+    for (const { origin } of clip.keep.slice(1)) {
+      const offset = await nativeRead(call, 'TickTime.createWithTicks', null, { ticks: String(origin - clip.start) });
+      for (const track of pair) {
+        const items = await readTrack(track);
+        if (items.some(item => item.start === String(origin))) continue;
+        const source = locate(items, clip.start, clip.assetId);
+        await apply('SequenceEditor#createCloneTrackItemAction', { trackItem: ref(source.clip), timeOffset: ref(offset),
+          videoTrackVerticalOffset: 0, audioTrackVerticalOffset: 0, alignToVideo: true, isInsert: false });
       }
-      const source = locateSource(items);
-      const [editor, offset] = await Promise.all([
-        nativeRead(call, 'SequenceEditor.getEditor', null, { sequenceObject: ref(source.sequence) }),
-        nativeRead(call, 'TickTime.createWithTicks', null, { ticks: String(position - start) }),
-      ]);
-      await verify();
-      await call('api_apply_actions', { projectId: scope.id, operationId: randomUUID(),
-        actions: [{ memberId: 'SequenceEditor#createCloneTrackItemAction', target: editor.$ref,
-          parameters: { trackItem: ref(source.clip), timeOffset: ref(offset),
-            videoTrackVerticalOffset: 0, audioTrackVerticalOffset: 0, alignToVideo: true, isInsert: false } }] });
-    }
-    for (const items of await Promise.all(pair.map(readTrack))) {
-      const clone = locate(items, position);
-      if (BigInt(clone.end) - position !== end - start ||
-          clone.sourceIn !== inText || clone.sourceOut !== outText)
-        throw fault('CUT_LAYOUT_CHANGED', 'The staged clone does not match the source bounds.');
+      for (const items of await Promise.all(pair.map(readTrack))) {
+        if (!matchesRange(locate(items, origin, clip.assetId), origin, origin + clip.end - clip.start, clip.sourceIn, clip.sourceOut))
+          throw fault('CUT_LAYOUT_CHANGED', 'The staged clone does not match the source bounds.');
+      }
     }
   }
 
-  const writeBoundaries = async (command, kind, track, clip, newStart, newEnd) => {
+  const discarded = plans.filter(clip => !clip.keep.length);
+  if (discarded.length) {
+    const selection = [];
+    for (const track of pair) {
+      const items = await readTrack(track);
+      for (const clip of discarded) {
+        const item = locate(items, clip.start, clip.assetId);
+        if (!matchesRange(item, clip.start, clip.end, clip.sourceIn, clip.sourceOut))
+          throw fault('CUT_LAYOUT_CHANGED', 'A clip changed before removal.');
+        selection.push(item.clip.$ref);
+      }
+    }
+    await apply('SequenceEditor#createRemoveItemsAction', { trackItemSelection: { $selection: selection },
+      mediaType: { $enum: 'Constants.MediaType.ANY' }, ripple: false, shiftOverLapping: false });
+  }
+
+  const writeBoundaries = async (command, track, clip, newStart, newEnd) => {
     await verify();
     return call(command, { projectId: scope.id, sequenceId: workId, operationId: randomUUID(),
-      trackType: kind, trackIndex: track, clipIndex: clip.index, expectedProjectItemId: assetId,
+      trackType: track.kind, trackIndex: track.index, clipIndex: clip.index, expectedProjectItemId: clip.assetId,
       expectedStartTicks: clip.start, expectedEndTicks: clip.end, expectedInTicks: clip.sourceIn,
       expectedOutTicks: clip.sourceOut, newStartTicks: String(newStart),
       ...(newEnd !== undefined && { newEndTicks: String(newEnd) }) });
   };
-  let destination = start;
   const planned = [];
-  for (const [i, segment] of keep.entries()) {
-    const stagedStart = staging[i] + segment.start - start, stagedEnd = staging[i] + segment.end - start;
-    const desiredIn = sourceIn + segment.start - start, desiredOut = sourceIn + segment.end - start;
-    const outputEnd = destination + segment.end - segment.start;
-    for (const track of pair) {
-      const items = await readTrack(track);
-      const alreadyPlaced = items.some(clip => clip.start === String(destination) &&
-        clip.end === String(outputEnd) && clip.assetId === assetId &&
-        clip.sourceIn === String(desiredIn) && clip.sourceOut === String(desiredOut));
-      if (alreadyPlaced) continue;
-      const alreadyTrimmed = items.find(clip => clip.start === String(stagedStart) &&
-        clip.end === String(stagedEnd) && clip.assetId === assetId &&
-        clip.sourceIn === String(desiredIn) && clip.sourceOut === String(desiredOut));
-      let moveSource = alreadyTrimmed;
-      if (!alreadyTrimmed) {
-        const staged = locate(items, staging[i]);
-        const trimmed = await writeBoundaries('trim_clip', track.kind, track.index, staged, stagedStart, stagedEnd);
-        moveSource = { index: staged.index, start: trimmed.timelineStartTicks, end: trimmed.timelineEndTicks,
-          sourceIn: trimmed.sourceInTicks, sourceOut: trimmed.sourceOutTicks };
+  for (const clip of plans) {
+    for (const segment of clip.keep) {
+      const { origin, start, end, sourceIn, sourceOut, destination, outputEnd } = segment;
+      for (const track of pair) {
+        const items = await readTrack(track);
+        const placed = items.some(item => item.assetId === clip.assetId &&
+          matchesRange(item, destination, outputEnd, sourceIn, sourceOut));
+        if (placed) continue;
+        let from = locate(items, origin, clip.assetId);
+        if (!matchesRange(from, start, end, sourceIn, sourceOut)) {
+          await writeBoundaries('trim_clip', track, from, start, end);
+          // Trimming can reorder a native track's indices before the move.
+          from = locate(await readTrack(track), start, clip.assetId);
+          if (!matchesRange(from, start, end, sourceIn, sourceOut))
+            throw fault('CUT_LAYOUT_CHANGED', 'The trim did not return the requested retained source range.');
+        }
+        if (start !== destination) await writeBoundaries('move_clip', track, from, destination);
       }
-      if (stagedStart !== destination) {
-        if (moveSource.start !== String(stagedStart) || moveSource.end !== String(stagedEnd) ||
-            moveSource.sourceIn !== String(desiredIn) || moveSource.sourceOut !== String(desiredOut))
-          throw fault('CUT_LAYOUT_CHANGED', 'The trim did not return the requested retained source range.');
-        await writeBoundaries('move_clip', track.kind, track.index, moveSource, destination);
-      }
+      planned.push([String(destination), String(outputEnd), String(sourceIn), String(sourceOut), 1, false, clip.assetId]);
     }
-    planned.push([String(destination), String(outputEnd), String(desiredIn), String(desiredOut)]);
-    destination = outputEnd;
   }
   const final = await sequenceLayout(call, scope.id, workId);
   const actual = final.layout.filter(track => track.clips.length);
-  if (actual.length !== 2 || actual.some(track => {
-    const expectedTrack = pair.find(candidate => candidate.kind === track.kind && candidate.index === track.index);
-    const observed = track.clips.map(clip => clip.slice(0, 4));
-    return !expectedTrack || track.clips.some(clip => clip[4] !== 1 || clip[5] || clip[6] !== assetId) ||
-      JSON.stringify(observed.sort()) !== JSON.stringify([...planned].sort());
-  })) throw fault('CUT_VERIFICATION_FAILED', 'The working result does not match the request. Inspect it before another edit.');
+  const expected = cutClipSignature(planned);
+  if (actual.length !== 2 || actual.some(track =>
+    !pair.some(candidate => candidate.kind === track.kind && candidate.index === track.index) ||
+    cutClipSignature(track.clips) !== expected))
+    throw fault('CUT_VERIFICATION_FAILED', 'The working result does not match the request. Inspect it before another edit.');
   return { sequenceId: workId, retained: planned.map(([startTicks, endTicks, sourceInTicks, sourceOutTicks]) =>
     ({ startTicks, endTicks, sourceInTicks, sourceOutTicks })), saved: false };
 }
@@ -301,6 +342,12 @@ export function createPanelTools(stateDir, {
         });
         if (currentCopy && currentCopy.lease !== lease)
           throw fault('COPY_OUTCOME_UNKNOWN', 'The working copy receipt cannot be verified.');
+        let previous;
+        if (!projectOnly && expected.chatId && expected.scope.sequenceId) {
+          const copies = await readChatCopies(stateDir, expected.scope, expected.session);
+          previous = workingCopyFor(copies, expected.chatId, expected.scope.sequenceId);
+          currentCopy ??= previous;
+        }
         nativeScope.bind(expected);
         const { directory, marker } = await discover();
         const bridge = bridgeFor(directory);
@@ -329,7 +376,7 @@ export function createPanelTools(stateDir, {
           : null;
         const transitionedJob = transition?.lease === lease && transition.jobId === args.jobId;
         const project = await verify(!transitionedJob);
-        const result = await action(args, { lease, scope: expected.scope, project, call, verify, bridge }, extra);
+        const result = await action(args, { lease, scope: expected.scope, project, call, verify, bridge, expected, previous }, extra);
         await verify(!transitionedJob && (!mayChangeProject || result.isError === true));
         return result;
       } catch (error) {
@@ -341,13 +388,17 @@ export function createPanelTools(stateDir, {
     };
   }
 
+  const toolConfigs = new Map();
+  function registerIndexedTool(name, config, invoke) {
+    toolConfigs.set(name, config);
+    server.registerTool(name, config, invoke);
+  }
   function register(name, description, fields, action, { readOnly = true } = {}) {
-    server.registerTool(name, { description, inputSchema: z.object({ lease: token, ...fields }).strict(),
+    registerIndexedTool(name, { description, inputSchema: z.object({ lease: token, ...fields }).strict(),
       annotations: { readOnlyHint: readOnly } },
     withTurn(async (args, context) => reply(await action(args, context))));
   }
 
-  registerReference(server);
   const commands = new Map(bridgeCommands.map(spec => ['premiere_' + spec.command, spec]));
   registerBridgeCommands(server, undefined, { register(name, config, invoke) {
     const spec = commands.get(name);
@@ -362,7 +413,7 @@ export function createPanelTools(stateDir, {
     });
     const description = config.description + (command === 'duplicate_sequence'
       ? ' Pass retainBackup=true for a BACKUP. Use a separate copy for editing.' : '');
-    server.registerTool(name, { ...config, inputSchema, description }, withTurn(async ({ retainBackup, ...args },
+    registerIndexedTool(name, { ...config, inputSchema, description }, withTurn(async ({ retainBackup, ...args },
       { lease, scope, project, call, bridge }, extra) => {
       if (args.projectId !== undefined && args.projectId !== scope.id)
         throw fault('PREMIERE_CHANGED', 'The requested project is not the project of this turn.');
@@ -400,72 +451,98 @@ export function createPanelTools(stateDir, {
       limit: z.number().int().min(1).max(50).default(50), granularity: z.enum(['segments', 'words']).default('segments') },
     (args, { call, scope }) => readClipTranscript(call, scope, args));
 
-  register('premiere_prepare_working_copy', 'For the current human-requested edit only, retain a verified backup and create a separate working copy. Keeps the source active.',
-    {}, async (_, { call, scope, lease, verify }) => {
-      if (currentCopy?.work) return currentCopy.work;
-      if (currentCopy) throw fault('COPY_OUTCOME_UNKNOWN', 'A copy attempt already started. Inspect Premiere before creating another copy.');
-      const original = JSON.stringify(await sequenceLayout(call, scope.id, scope.sequenceId));
-      currentCopy = { lease, projectId: scope.id };
+  const checkedWork = async (call, scope) => {
+    if (!currentCopy?.work) throw fault('WORKING_COPY_REQUIRED', 'Prepare a verified working copy first.');
+    const { work } = currentCopy;
+    const [working, retained] = await Promise.all([work.id, work.backup.id].map(sequenceId =>
+      call('api_context', { projectId: scope.id, sequenceId })));
+    if (working.sequence?.scope?.sequenceId !== work.id || !working.sequence.scope.editable ||
+        retained.sequence?.scope?.sequenceId !== work.backup.id)
+      throw fault('WORKING_COPY_UNAVAILABLE', 'The working sequence and its retained backup could not be verified.');
+    return work;
+  };
+  register('premiere_prepare_working_copy', 'Reuse the verified BACKUP and WORK for this chat and source sequence, or prepare the pair before the first edit. Set newTask only if the user explicitly requests a separate edit or variant. Keeps the active sequence unchanged.',
+    { newTask: z.boolean().optional() }, async ({ newTask }, { call, scope, lease, verify, expected, previous }) => {
+      if (currentCopy?.work && (!newTask || currentCopy.lease === lease)) return checkedWork(call, scope);
+      if (currentCopy && (!newTask || currentCopy.lease === lease))
+        throw fault('COPY_OUTCOME_UNKNOWN', 'A copy attempt already started. Inspect Premiere before creating another copy.');
+      const sourceId = previous?.sourceId ?? scope.sequenceId;
+      const source = (await call('api_context', { projectId: scope.id, sequenceId: sourceId })).sequence;
+      if (source?.scope?.sequenceId !== sourceId)
+        throw fault('COPY_UNVERIFIED', 'The original sequence could not be verified.');
+      const original = JSON.stringify(await sequenceLayout(call, scope.id, sourceId));
+      currentCopy = { lease, projectId: scope.id, projectPath: scope.path, session: expected.session,
+        chatId: expected.chatId, sourceId, createdAt: Math.max(Date.now(), (previous?.createdAt ?? 0) + 1) };
       const receipt = await open(copyPath(lease), 'wx', 0o600);
       try { await receipt.writeFile(JSON.stringify(currentCopy)); }
       finally { await receipt.close(); }
       const suffix = lease.split('-')[0];
+      const sourceName = source.summary?.name ?? scope.sequence ?? 'Sequence';
       const make = async (sequenceId, label) => {
         await verify();
         const { sequence, sourceSequenceId } = await call('duplicate_sequence', { projectId: scope.id,
-          sequenceId, name: String(scope.sequence || 'Sequence').slice(0, 92) + ' — ' + label + ' ' + suffix, operationId: randomUUID() });
-        if (!sequence?.id || sequence.id === sequenceId || sequence.id === scope.sequenceId || sourceSequenceId !== sequenceId ||
+          sequenceId, name: String(sourceName).slice(0, 92) + ' — ' + label + ' ' + suffix, operationId: randomUUID() });
+        if (!sequence?.id || sequence.id === sequenceId || sequence.id === sourceId || sourceSequenceId !== sequenceId ||
           JSON.stringify(await sequenceLayout(call, scope.id, sequence.id)) !== original)
           throw fault('COPY_UNVERIFIED', 'The copy does not match the source track layout and ranges. No timing edit was applied.');
         return sequence;
       };
-      const backup = await make(scope.sequenceId, 'BACKUP');
+      const backup = await make(sourceId, 'BACKUP');
       currentCopy.backupId = backup.id;
       await atomicWrite(copyPath(lease), currentCopy);
       const work = await make(backup.id, 'WORK');
-      if (JSON.stringify(await sequenceLayout(call, scope.id, scope.sequenceId)) !== original)
+      if (JSON.stringify(await sequenceLayout(call, scope.id, sourceId)) !== original)
         throw fault('COPY_UNVERIFIED', 'The original sequence changed during copy verification.');
       currentCopy.work = { ...work, backup, saved: false };
       await atomicWrite(copyPath(lease), currentCopy);
+      if (expected.chatId) {
+        try {
+          const itemId = async id => {
+            const { sequence } = await call('api_context', { projectId: scope.id, sequenceId: id });
+            return (await nativeRead(call, 'Sequence#getProjectItem', sequence))?.scope?.assetId;
+          };
+          await placeBackup(call, verify, scope.id, await itemId(sourceId), await itemId(backup.id), expected.backupsInBin !== false);
+        } catch {
+          currentCopy.work.backupPlacementWarning = 'The backup was created. Its placement in the Project panel could not be verified.';
+          await atomicWrite(copyPath(lease), currentCopy);
+        }
+      }
       return currentCopy.work;
     }, { readOnly: false });
 
-  const workingId = () => {
-    if (!currentCopy?.work) throw fault('WORKING_COPY_REQUIRED', 'Prepare a verified working copy first.');
-    return currentCopy.work.id;
-  };
+  const workingId = async (call, scope) => (await checkedWork(call, scope)).id;
   register('premiere_get_working_track_clips', 'Inspect a track on this turn’s working copy without activating it. Returns exact current preconditions for moves and trims. Use fresh locators after edits.',
     { trackType, trackIndex, offset: pageOffset, limit: z.number().int().min(1).max(12).default(8) },
     async ({ trackType, trackIndex, offset, limit }, { call, scope }) => {
-      const sequenceId = workingId();
+      const sequenceId = await workingId(call, scope);
       const { clips, page } = await readTrackClipPage(call, scope, sequenceId, trackType, trackIndex, offset, limit);
       return { sequenceId, page, clips: clips.map(c => ({
         trackType, trackIndex, clipIndex: c.index, name: c.name, expectedProjectItemId: c.assetId,
         expectedStartTicks: c.start, expectedEndTicks: c.end, expectedInTicks: c.sourceIn, expectedOutTicks: c.sourceOut,
       })) };
     });
-  const editWorking = command => ({ operationId, ...args }, { call, scope }) =>
-    call(command, { ...args, projectId: scope.id, sequenceId: workingId(), operationId: operationId ?? randomUUID() });
+  const editWorking = command => async ({ operationId, ...args }, { call, scope }) =>
+    call(command, { ...args, projectId: scope.id, sequenceId: await workingId(call, scope), operationId: operationId ?? randomUUID() });
   register('premiere_trim_working_clip', 'Trim a clip inward on the verified working copy. Does not ripple or trim a linked counterpart. Read current preconditions using premiere_get_working_track_clips.',
     { ...editClip, newEndTicks: ticks }, editWorking('trim_clip'), { readOnly: false });
   register('premiere_move_working_clip', 'Move one clip on its track in the verified working copy. Rejects overlap. Does not ripple or move a linked counterpart. Read current preconditions using premiere_get_working_track_clips.',
     editClip, editWorking('move_clip'), { readOnly: false });
-  register('premiere_apply_working_cuts', 'Remove explicit nonoverlapping frame-aligned time ranges, close gaps and verify exact retained source timing on one synchronized 1x video/audio pair on the verified working copy. Use exact timeline ticks, based on existing transcript evidence and the human edit request.',
+  register('premiere_apply_working_cuts', 'Remove explicit nonoverlapping frame-aligned time ranges, close gaps and verify exact retained source timing on synchronized contiguous 1x video/audio clips on the verified working copy. Use exact timeline ticks, based on existing transcript evidence and the human edit request.',
     { ranges: z.array(z.object({ startTicks: ticks, endTicks: ticks }).strict()).min(1).max(6) },
     async ({ ranges }, { call, scope, verify, lease }) => {
-      if (!currentCopy?.work) throw fault('WORKING_COPY_REQUIRED', 'Prepare a verified working copy first.');
-      if (currentCopy.cutStarted) throw fault('CUT_ALREADY_STARTED', 'Inspect the current working result rather than repeating a cut.');
-      return applyPairedCuts(call, verify, scope, currentCopy.work.id, ranges, async () => {
-        const receipt = await open(copyPath(lease) + '.cut', 'wx', 0o600).catch(error => {
-          if (error.code === 'EEXIST') throw fault('CUT_ALREADY_STARTED', 'Inspect the current working result rather than repeating a cut.');
-          throw error;
-        });
-        try { await receipt.writeFile(JSON.stringify({ lease, ranges })); }
-        finally { await receipt.close(); }
-        currentCopy.cutStarted = true;
-        await atomicWrite(copyPath(lease), currentCopy);
+      const workId = await workingId(call, scope);
+      const journal = copyPath(currentCopy.lease) + '.cut';
+      const last = await readPrivateJson(journal, 8192).catch(error => {
+        if (error.code !== 'ENOENT') throw error;
       });
+      if (last && (last.lease === lease || !last.complete))
+        throw fault('CUT_ALREADY_STARTED', 'Inspect the current working result rather than repeating a cut.');
+      const result = await applyPairedCuts(call, verify, scope, workId, ranges, () =>
+        atomicWrite(journal, { lease, ranges, complete: false }));
+      await atomicWrite(journal, { lease, ranges, complete: true });
+      return result;
     }, { readOnly: false });
+  registerReference(server, { surface: 'panel', toolConfigs });
   return server;
 }
 

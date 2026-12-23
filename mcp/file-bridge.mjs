@@ -12,6 +12,8 @@ const {
   BRIDGE_VERSION,
   BRIDGE_NAME,
   MARKER_FILE,
+  OPERATION_JOURNAL,
+  UUID_PATTERN,
   MAX_RESPONSE_BYTES,
   MAX_REQUEST_BYTES,
   MAX_REQUEST_LIFETIME_MS,
@@ -142,6 +144,39 @@ export async function atomicWrite(path, value) {
     await handle.close().catch(() => {});
     await unlink(temporary).catch(() => {});
     throw error;
+  }
+}
+
+async function readOperationReceipt(directory, operationId) {
+  if (typeof operationId !== 'string' || !UUID_PATTERN.test(operationId))
+    throw new BridgeError('INVALID_REQUEST', 'Expected the original operation UUID.');
+  const name = `operation-${operationId}.json`;
+  const journal = join(directory, OPERATION_JOURNAL);
+  const bucket = join(journal, operationId.slice(0, 2));
+  const readJournal = async () => {
+    for (const path of [journal, bucket]) {
+      const stat = await lstat(path);
+      if (!stat.isDirectory() || process.getuid && stat.uid !== process.getuid() ||
+          process.platform !== 'win32' && (stat.mode & 0o022))
+        throw new BridgeError('UNSAFE_BRIDGE_PATH', 'The operation journal path is unsafe.');
+    }
+    return readPrivateJson(join(bucket, name), MAX_RESPONSE_BYTES);
+  };
+  const stored = await readJournal().catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+  });
+  if (stored) {
+    const legacy = await lstat(join(directory, name)).catch(error => {
+      if (error.code !== 'ENOENT') throw error;
+    });
+    if (legacy) throw new BridgeError('OPERATION_OUTCOME_UNKNOWN', 'Two operation receipts exist. Inspect the original result.');
+    return stored;
+  }
+  try { return await readPrivateJson(join(directory, name), MAX_RESPONSE_BYTES); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    // An idle host migration may have moved the receipt after the first lookup.
+    return readJournal();
   }
 }
 
@@ -276,7 +311,7 @@ export class FileBridge {
       assertPrivate(await lstat(directory), true);
       await checkAncestors(directory);
       marker = parseMarker(await readPrivateJson(join(directory, MARKER_FILE), 4096));
-      receipt = await readPrivateJson(join(directory, `operation-${args.operationId}.json`), MAX_RESPONSE_BYTES);
+      receipt = await readOperationReceipt(directory, args.operationId);
     } catch (error) {
       if (['ENOENT', 'ENOTDIR', 'PLUGIN_NOT_LOADED'].includes(error.code)) throw unavailableError;
       throw error;

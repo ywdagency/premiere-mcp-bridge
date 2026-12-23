@@ -10,6 +10,8 @@ MIT-licensed bridge built by **YWD Agency** for editors, creative technologists 
 
 **Free, MIT-licensed preview 0.4.18.** Chat with a local Codex or Claude Code client in the Premiere panel on macOS. Each saved project restores its selected conversation. Codex can use the full supported bridge toolset inside the panel, read existing transcripts and edit verified sequence copies. Replies stream in the panel, and Stop retains partial text. If another client holds the Codex session, the companion waits and can retry the saved message in place. Node.js 22+ and Premiere 25.6+ are required. Download the [0.4.18 installer and checksum](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18).
 
+The unpublished 0.4.20 local candidate adds reusable chat working copies, backup settings and a separate operation journal. See the [local verification report](docs/release/candidate-0.4.20.md) and the [0.4.21 backup cleanup follow-up](docs/release/candidate-0.4.21.md).
+
 The Codex chat was verified on macOS Apple Silicon with Premiere 26.5. Claude Code requires explicit connection in Settings. See [chat setup](docs/installation.md#enable-project-chat-on-macos), [0.4.18 verification](docs/release/candidate-0.4.18.md) and [prior render coverage](docs/release/candidate-0.4.6.md).
 
 ## Easiest start: ask your agent

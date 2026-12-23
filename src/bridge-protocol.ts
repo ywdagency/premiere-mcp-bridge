@@ -4,6 +4,8 @@ export { PLUGIN_VERSION } from './identity';
 import { COMMAND_LIST } from './command-catalog';
 export const BRIDGE_NAME = 'premiere-mcp-bridge';
 export const MARKER_FILE = 'bridge.json';
+export const OPERATION_JOURNAL = 'operation-journal';
+export const OPERATION_RECEIPT_PATTERN = /^operation-([0-9a-f-]{36})\.json$/;
 export const MAX_REQUEST_BYTES = 16384;
 export const MAX_RESPONSE_BYTES = 65536;
 export const MAX_REQUEST_LIFETIME_MS = 30000;

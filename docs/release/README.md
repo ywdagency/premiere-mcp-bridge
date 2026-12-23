@@ -6,6 +6,8 @@ The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridg
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.21](candidate-0.4.21.md) | Unpublished backup reference verification follow-up |
+| [0.4.20](candidate-0.4.20.md) | Unpublished local build for chat backup reuse, cleanup and operation journal isolation |
 | [0.4.18](candidate-0.4.18.md) | Codex tool parity, transcript-to-cut workflow, effects, markers and Final Cut Pro XML export |
 | [0.4.16](candidate-0.4.16.md) | Exact installer/runtime on macOS, same-project Codex chat, live streaming, Stop, Retry and history restoration |
 | [0.4.6](candidate-0.4.6.md) | Exact installer/runtime/grant, partial render pilot; successful alpha and replacement/restoration unverified |

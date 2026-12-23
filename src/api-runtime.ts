@@ -254,7 +254,7 @@ export class PremiereApi {
       end: end.ticks,
       sourceIn: sourceIn.ticks,
       sourceOut: sourceOut.ticks,
-      projectItemId: item.getId(),
+      projectItemId: await this.sourceItemId(item),
     };
   }
   private async validateRefs(
@@ -847,29 +847,45 @@ export class PremiereApi {
     }
     for (const sequence of await project.getSequences()) {
       if (this.control.isWorking(project.guid.toString(), sequence.guid.toString())) continue;
+      if (await this.sequenceUsesAssets(sequence, ids))
+        throw new BridgeError(
+          'SOURCE_ASSET_PROTECTED',
+          'This imported item is now used by a protected source sequence. Shared media cannot be changed or deleted through the working-copy adapter.',
+        );
+    }
+  }
+  private async sourceItemId(item: any): Promise<string> {
+    if (!item) throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere did not identify a clip source.');
+    const base = typeof item.getId === 'function' ? item : await this.host.module.ProjectItem.cast(item);
+    const id = base?.getId();
+    if (typeof id !== 'string' || !id)
+      throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere did not return a stable project item ID.');
+    return id;
+  }
+  private async sequenceUsesAssets(sequence: any, ids: Set<string>): Promise<boolean> {
+    try {
       for (const kind of ['Video', 'Audio']) {
         const count = await sequence[`get${kind}TrackCount`]();
         for (let i = 0; i < count; i++) {
           const track = await sequence[`get${kind}Track`](i);
           const clips = track.getTrackItems(this.host.module.Constants.TrackItemType.CLIP, false);
-          for (const clip of clips) {
-            const item = await clip.getProjectItem();
-            if (ids.has(item.getId()))
-              throw new BridgeError(
-                'SOURCE_ASSET_PROTECTED',
-                'This imported item is now used by a protected source sequence. Shared media cannot be changed or deleted through the working-copy adapter.',
-              );
+          for (let offset = 0; offset < clips.length; offset += 20) {
+            const sources = await Promise.all(clips.slice(offset, offset + 20).map(async (clip: any) => {
+              const item = await clip.getProjectItem();
+              // Adobe-generated adjustment layers have no source sequence to preserve.
+              if (!item && typeof clip.isAdjustmentLayer === 'function' && await clip.isAdjustmentLayer()) return null;
+              return this.sourceItemId(item);
+            }));
+            if (sources.some(id => id && ids.has(id))) return true;
           }
-          if (
-            track.getTrackItems(this.host.module.Constants.TrackItemType.CLIP, false).length !==
-            clips.length
-          )
-            throw new BridgeError(
-              'ACTIVE_CONTEXT_CHANGED',
-              'The source inventory changed during asset ownership verification.',
-            );
+          if (track.getTrackItems(this.host.module.Constants.TrackItemType.CLIP, false).length !== clips.length)
+            throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The sequence inventory changed during asset usage verification.');
         }
       }
+      return false;
+    } catch (error) {
+      if (error instanceof BridgeError) throw error;
+      throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere could not verify source references in every sequence.');
     }
   }
   private withSelections(prepared: Prepared[], run: () => void): void {
@@ -1298,12 +1314,30 @@ export class PremiereApi {
     if ([...this.jobs.values()].some((j) => j.scope.sequenceId === id && j.state === 'running'))
       throw new BridgeError('JOB_IN_PROGRESS', 'A native job still uses this sequence.');
     await this.renderBatches.assertNoPending(project.guid.toString());
-    const seq = (await project.getSequences()).find((v: any) => v.guid.toString() === id);
+    const sequences = await project.getSequences();
+    const seq = sequences.find((v: any) => v.guid.toString() === id);
     if (!seq) throw new BridgeError('SEQUENCE_NOT_FOUND', 'The working sequence no longer exists.');
+    if (typeof args.expectedProjectPath === 'string') {
+      if (project.path !== args.expectedProjectPath)
+        throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The project file changed.');
+      const item = await seq.getProjectItem();
+      const ids = new Set([await this.sourceItemId(item)]);
+      for (const sequence of sequences) {
+        this.writeGate(expiresAt);
+        if (sequence.guid.toString() !== id && await this.sequenceUsesAssets(sequence, ids))
+          throw new BridgeError('SOURCE_ASSET_PROTECTED', 'Another sequence uses this backup as a nested sequence.');
+      }
+      const current = await this.requireProject(args.projectId);
+      if (current.path !== args.expectedProjectPath || (await current.getActiveSequence())?.guid.toString() === id ||
+          typeof args.expectedSequenceName === 'string' && seq.name.slice(0, 256) !== args.expectedSequenceName)
+        throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The project file, sequence name or active sequence changed.');
+    }
     this.writeGate(expiresAt);
     let accepted;
     try {
       accepted = await project.deleteSequence(seq);
+      if (accepted && typeof args.expectedProjectPath === 'string')
+        accepted = !(await project.getSequences()).some((sequence: any) => sequence.guid.toString() === id);
     } catch {
       throw nativeFailure('Project#deleteSequence');
     }

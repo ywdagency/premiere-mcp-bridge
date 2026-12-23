@@ -2,22 +2,15 @@ import { readFileSync } from 'node:fs';
 import { canonicalManualUrl, manualId, parseManualArticle, fetchManualHtml, MANUAL_HOME } from './manual-html.mjs';
 
 const bundled = JSON.parse(readFileSync(new URL('../data/premiere-manual.json', import.meta.url), 'utf8'));
-const stop = new Set('a an the to of in on for and or how what why with is are do does my me please как что почему где мне меня мы вы для при по на в и или с со это сделать пожалуйста'.split(' '));
+const stop = new Set('a an the to of in on for and or how what why with is are do does my me please'.split(' '));
 const aliases = {
   proxies: 'proxy', creating: 'create', editing: 'edit', trimming: 'trim', exporting: 'export',
-  прокси: 'proxy', создать: 'create', создание: 'create', экспорт: 'export', экспортировать: 'export',
-  цвет: 'color', цвета: 'color', цветом: 'color', цветокоррекция: 'color', люметри: 'lumetri',
-  звук: 'audio', звука: 'audio', аудио: 'audio', субтитры: 'caption', субтитров: 'caption',
-  транскрипция: 'transcript', транскрипт: 'transcript', транскрипта: 'transcript',
-  таймлайн: 'timeline', таймлайна: 'timeline', монтаж: 'edit', эффекты: 'effect', эффект: 'effect',
-  переходы: 'transition', переход: 'transition', маски: 'mask', маска: 'mask',
-  стабилизация: 'stabilizer', стабилизировать: 'stabilizer', маркеры: 'marker', маркер: 'marker',
-  синхронизация: 'synchronize', синхронизировать: 'synchronize', громкость: 'loudness',
 };
-function words(value) {
+export function referenceWords(value) {
   return [...new Set(value.normalize('NFKC').toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(word => word && !stop.has(word)).map(word =>
     aliases[word] ?? (word.length > 4 && word.endsWith('s') && !word.endsWith('ss') ? word.slice(0, -1) : word)))];
 }
+const words = referenceWords;
 function validateCatalog(catalog) {
   if (catalog?.schemaVersion !== 1 || catalog.provenance?.source !== MANUAL_HOME ||
       !Array.isArray(catalog.articles) || !catalog.articles.length || catalog.articles.length > 2000)
@@ -109,6 +102,7 @@ export function createManualReference({ catalog = bundled, fetcher = fetch, now 
         page: { offset, limit, returned: 0, total: null, nextOffset: null } };
     }
   }
-  return Object.freeze({ search, describe, matches, size: index.size, provenance: catalog.provenance });
+  function entries() { return catalog.articles.map(article => entry(article)); }
+  return Object.freeze({ search, describe, matches, entries, size: index.size, provenance: catalog.provenance });
 }
 export const manualReference = createManualReference();

@@ -6,7 +6,7 @@ The local Node server extends `premiere_api_search` and `premiere_api_describe` 
 
 Omitting `source`, or using `source: "api"`, preserves the existing API search and its `members` response. `source: "manual"` searches the bundled official Help catalog and returns `articles`. `source: "all"` returns a paginated `results` array with explicit `referenceType: "api"` or `"manual"`; API matches come first, followed by ranked manual matches. API-only `className` and `mode` filters require `source: "api"` and reject in other sources. Existing offsets/limits apply.
 
-The initial snapshot indexes 806 unique article links from [Adobe's official desktop Help table of contents](https://helpx.adobe.com/premiere/desktop.html). Search is offline and covers article titles, chapter/topic labels and URL words. It does not search the complete article bodies. English queries work best; a small explicit alias dictionary recognizes common Russian editing terms such as прокси, субтитры and цвет. This is lexical search, not general multilingual semantic search.
+The initial snapshot indexes 806 unique article links from [Adobe's official desktop Help table of contents](https://helpx.adobe.com/premiere/desktop.html). Search uses English keywords and covers article titles, chapter/topic labels and URL words offline. Article bodies are retrieved separately by ID.
 
 ```json
 { "source": "manual", "query": "create proxies", "limit": 5, "hostVersion": "26.5.0" }
@@ -32,4 +32,4 @@ The Help site is continuously updated and can describe a release newer than the 
 
 All retrieval is in Node. Only exact IDs from the bundled catalog select a canonical HTTPS URL under `helpx.adobe.com/premiere/desktop/`; callers cannot provide a URL, local path, alternate host or query parameters. Search terms, host/project metadata, media and credentials are not sent to Adobe. An explicit article read discloses the requested public article and normal connection metadata to Adobe. No remote account, embedding service, backend, UXP network permission or Premiere connection is required.
 
-Verification covers the unchanged full/read-only tool sets, API backward compatibility, paging, Russian aliases, unavailable responses, URL/size/type/identity boundaries, cache behavior and TOC generation. Separate live Node/stdio checks retrieved five official articles and reused cached passages without a Premiere connection. These documentation checks do not establish native Premiere API support.
+Verification covers the unchanged full/read-only tool sets, API backward compatibility, paging, English query variants, unavailable responses, URL/size/type/identity boundaries, cache behavior and TOC generation. Separate live Node/stdio checks retrieved five official articles and reused cached passages without a Premiere connection. These documentation checks do not establish native Premiere API support.

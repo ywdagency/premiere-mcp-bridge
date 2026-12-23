@@ -44,15 +44,15 @@ test('bundled catalog is complete navigation metadata with stable IDs, citations
   assert.equal(proxy.url, URL); assert.equal(proxy.title, 'Create proxies');
 });
 
-test('offline search ranks relevant articles, recognizes common Russian terms and keeps manual execution unavailable', async () => {
+test('offline search ranks relevant English articles and keeps manual execution unavailable', async () => {
   const f = await fixture();
-  for (const query of ['create proxies', 'как создать прокси']) {
+  for (const query of ['create proxies', 'creating proxies']) {
     const result = f.reference.search({ query, limit: 3, hostVersion: '26.5.0' });
     assert.equal(result.source, 'manual'); assert.equal(result.articles[0].id, ID);
     assert.ok(result.articles.every(a => a.referenceType === 'manual' && a.execution.executable === false && a.execution.tool === null));
     assert.ok(result.articles.every(a => a.execution.versionCompatible === null && a.versionContext.hostVersion === '26.5.0'));
   }
-  for (const [query, title] of [['color management', /color management/i], ['субтитры', /caption/i], ['lumetri', /lumetri/i]])
+  for (const [query, title] of [['color management', /color management/i], ['captions', /caption/i], ['lumetri', /lumetri/i]])
     assert.match(f.reference.search({ query, limit: 1 }).articles[0].title, title);
   assert.equal(f.reference.search({ query: 'unfindablezzzzzzzzzz' }).page.total, 0);
   const one = f.reference.search({ query: 'proxy', limit: 2 });

@@ -227,9 +227,10 @@ export const COMMANDS = {
   delete_working_sequence: {
     minVersion: '25.6',
     readOnly: false,
-    fields: { ...operation, sequenceId: id },
+    fields: { ...operation, sequenceId: id, expectedProjectPath: { ...id, max: 4096, required: false },
+      expectedSequenceName: { ...id, max: 256, required: false } },
     description:
-      'Delete only a bridge-created working sequence. Refuses source sequences and working sequences with running native jobs. Does not save.',
+      'Delete only a bridge-created working sequence. Refuses source sequences and working sequences with running native jobs. An exact expectedProjectPath additionally requires the project file to match and the sequence to be inactive and unused by other sequences. If also provided, expectedSequenceName must match the preview name. Does not save.',
   },
   save_project: {
     minVersion: '25.6',

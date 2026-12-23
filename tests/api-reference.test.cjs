@@ -75,6 +75,56 @@ test('offline API search, describe, coverage and MCP resources work through real
     arguments: { id: 'SequenceEditor#createRemoveItemsAction' },
   });
   assert.equal(description.structuredContent.execution.tool, 'premiere_api_apply_actions');
+  const workflowSearch = args => client.callTool({
+    name: 'premiere_api_search',
+    arguments: { source: 'workflow', ...args },
+  });
+  const found = await workflowSearch({ query: 'remove silence' });
+  const workflowId = found.structuredContent.results.find(row => row.id === 'workflow:silence-and-audio-levels')?.id;
+  assert.ok(workflowId);
+  const workflow = (await client.callTool({
+    name: 'premiere_api_describe', arguments: { id: workflowId, hostVersion: '26.5.0' },
+  })).structuredContent;
+  assert.equal(workflow.referenceType, 'workflow');
+  assert.deepEqual(workflow.execution, { mode: 'reference', tool: null });
+  assert.ok(workflow.panelOnlyTools.includes('premiere_apply_working_cuts'));
+  assert.ok(workflow.memberRoutes.find(row => row.id === 'Transcript.exportToJSON').execution.liveVerified);
+  assert.ok((await workflowSearch({ mode: 'read' })).isError);
+  const versioned = async (id, hostVersion) => (await client.callTool({
+    name: 'premiere_api_describe', arguments: { id, hostVersion },
+  })).structuredContent;
+  assert.equal((await versioned('ProjectConverter.exportAsOpenTimelineIO', '25.6')).execution.versionCompatible, false);
+  assert.equal((await versioned('TickTime.timeToTimecode', '26.5')).execution.versionCompatible, false);
+  const newHost = await versioned('new MogrtText', '27.0');
+  assert.equal(newHost.execution.versionCompatible, true);
+  assert.equal(newHost.execution.liveVerified, false);
+  assert.deepEqual((await versioned('Application', '27.0')).members, []);
+  const lookup = async (query, options = {}) => (await client.callTool({
+    name: 'premiere_api_search', arguments: { source: 'capabilities', query, hostVersion: '26.5', ...options },
+  })).structuredContent;
+  const task = await lookup('remove pauses from the sequence', { limit: 1 });
+  assert.equal(task.surface, 'standalone');
+  assert.equal(task.counts.api, 707);
+  assert.equal(task.results[0].id, workflowId);
+  assert.equal(task.results[0].tools.find(row => row.tool === 'premiere_apply_working_cuts').registeredHere, false);
+  const registeredTools = (await client.listTools()).tools;
+  const sequenceTool = await versioned('tool:premiere_get_sequence_clips', '26.5');
+  assert.equal(sequenceTool.registeredHere, true);
+  assert.deepEqual(sequenceTool.inputSchema, registeredTools.find(tool => tool.name === sequenceTool.tool).inputSchema);
+  assert.equal((await versioned('tool:premiere_organize_project', '26.5')).registeredHere, false);
+  assert.equal((await lookup('organize clips into bins by camera')).results[0].id, 'workflow:project-bin-organization');
+  assert.equal((await lookup('export a frame')).results[0].id, 'workflow:sequence-frame-preview');
+  assert.equal((await lookup('move a clip')).results[0].id, 'tool:premiere_move_clip');
+  const manual = (await lookup('Warp Stabilizer')).results[0];
+  assert.equal(manual.referenceType, 'manual');
+  assert.equal(manual.execution.executable, false);
+  const api = (await lookup('TickTime.timeToTimecode')).results[0];
+  assert.equal(api.id, 'TickTime.timeToTimecode');
+  assert.equal(api.execution.versionCompatible, false);
+  const firstPage = await lookup('', { limit: 30 });
+  const secondPage = await lookup('', { limit: 30, offset: firstPage.page.nextOffset });
+  assert.equal(firstPage.page.total, Object.values(firstPage.counts).reduce((a, b) => a + b));
+  assert.equal(new Set([...firstPage.results, ...secondPage.results].map(row => row.id)).size, 60);
   const resources = await client.listResources();
   assert.ok(resources.resources.some((r) => r.uri === 'premiere://api/index'));
   const resource = await client.readResource({

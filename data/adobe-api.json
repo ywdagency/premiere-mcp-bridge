@@ -4,7 +4,7 @@
     "repository": "https://github.com/AdobeDocs/uxp-premiere-pro",
     "commit": "ffa53e0dab56c421ef2ac665b66ed370e3a1d675",
     "tree": "8183fe6cbd71a6b5e126e3c66944ea336f9a13de",
-    "fetchedAt": "2026-11-14T22:33:26.301Z",
+    "fetchedAt": "2026-12-03T08:56:50.896Z",
     "license": "Apache-2.0",
     "sdkVersion": "26.5.0"
   },
@@ -1687,7 +1687,7 @@
     },
     {
       "name": "C2PAService",
-      "since": "25.6",
+      "since": "26.5",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/c2paservice",
       "members": [
         {
@@ -1740,7 +1740,8 @@
             }
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "CaptionTrack",
@@ -6478,7 +6479,7 @@
     },
     {
       "name": "MediaManager",
-      "since": "25.6",
+      "since": "26.5",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mediamanager",
       "members": [
         {
@@ -6497,7 +6498,8 @@
             "kind": "boolean"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "Metadata",
@@ -6745,7 +6747,7 @@
     },
     {
       "name": "MogrtComment",
-      "since": "25.6",
+      "since": "27.0",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrtcomment",
       "members": [
         {
@@ -6753,20 +6755,23 @@
           "className": "MogrtComment",
           "name": "getText",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get the text content.",
           "parameters": [],
           "returns": "string",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrtcomment#gettext",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "string"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "MogrtText",
-      "since": "25.6",
+      "since": "27.0",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext",
       "members": [
         {
@@ -6774,11 +6779,13 @@
           "className": "MogrtText",
           "name": "constructor",
           "kind": "constructor",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Construct a MogrtText with a single empty text run.",
           "parameters": [],
           "returns": "MogrtText",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#constructor",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "ref",
             "name": "MogrtText"
@@ -6789,11 +6796,13 @@
           "className": "MogrtText",
           "name": "getAllCaps",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get all caps. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getallcaps",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6803,11 +6812,13 @@
           "className": "MogrtText",
           "name": "getFauxBold",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get faux bold. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getfauxbold",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6817,11 +6828,13 @@
           "className": "MogrtText",
           "name": "getFauxItalic",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get faux italic. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getfauxitalic",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6831,11 +6844,13 @@
           "className": "MogrtText",
           "name": "getFontName",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get font name. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "string",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getfontname",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "string"
           }
@@ -6845,11 +6860,13 @@
           "className": "MogrtText",
           "name": "getFontSize",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get font size. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "number",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getfontsize",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "number"
           }
@@ -6859,11 +6876,13 @@
           "className": "MogrtText",
           "name": "getSmallCaps",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get small caps. Throws if isUniformStyling() is false (mixed styling); check isUniformStyling() before calling.",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#getsmallcaps",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6873,11 +6892,13 @@
           "className": "MogrtText",
           "name": "getText",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Get the text content.",
           "parameters": [],
           "returns": "string",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#gettext",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "string"
           }
@@ -6887,11 +6908,13 @@
           "className": "MogrtText",
           "name": "isFauxStylesEditable",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Returns whether faux styles can be edited for this text parameter. Returns true for user-constructed instances (no author restrictions apply).",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#isfauxstyleseditable",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6901,11 +6924,13 @@
           "className": "MogrtText",
           "name": "isFontNameEditable",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Returns whether the font name can be edited for this text parameter. Returns true for user-constructed instances (no author restrictions apply).",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#isfontnameeditable",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6915,11 +6940,13 @@
           "className": "MogrtText",
           "name": "isFontSizeEditable",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Returns whether the font size can be edited for this text parameter. Returns true for user-constructed instances (no author restrictions apply).",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#isfontsizeeditable",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6929,11 +6956,13 @@
           "className": "MogrtText",
           "name": "isUniformStyling",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Returns true when all text shares a single uniform style (exactly one text run).",
           "parameters": [],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#isuniformstyling",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6943,7 +6972,7 @@
           "className": "MogrtText",
           "name": "setAllCaps",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set all caps across all runs. Throws if isFauxStylesEditable() is false.",
           "parameters": [
             {
@@ -6958,6 +6987,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setallcaps",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6967,7 +6998,7 @@
           "className": "MogrtText",
           "name": "setFauxBold",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set faux bold across all runs. Throws if isFauxStylesEditable() is false.",
           "parameters": [
             {
@@ -6982,6 +7013,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setfauxbold",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -6991,7 +7024,7 @@
           "className": "MogrtText",
           "name": "setFauxItalic",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set faux italic across all runs. Throws if isFauxStylesEditable() is false.",
           "parameters": [
             {
@@ -7006,6 +7039,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setfauxitalic",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -7015,7 +7050,7 @@
           "className": "MogrtText",
           "name": "setFontName",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set font name across all runs. Throws if isFontNameEditable() is false.",
           "parameters": [
             {
@@ -7030,6 +7065,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setfontname",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -7039,7 +7076,7 @@
           "className": "MogrtText",
           "name": "setFontSize",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set font size across all runs. Throws if isFontSizeEditable() is false.",
           "parameters": [
             {
@@ -7054,6 +7091,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setfontsize",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -7063,7 +7102,7 @@
           "className": "MogrtText",
           "name": "setSmallCaps",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set small caps across all runs. Throws if isFauxStylesEditable() is false.",
           "parameters": [
             {
@@ -7078,6 +7117,8 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#setsmallcaps",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
@@ -7087,7 +7128,7 @@
           "className": "MogrtText",
           "name": "setText",
           "kind": "method",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Set the text content. Collapses any multi-run styling to a single run.",
           "parameters": [
             {
@@ -7102,15 +7143,18 @@
           ],
           "returns": "boolean",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/mogrttext#settext",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "boolean"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "ObjectMaskUtils",
-      "since": "25.6",
+      "since": "26.3",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/objectmaskutils",
       "members": [
         {
@@ -7149,7 +7193,8 @@
             "kind": "boolean"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "OpenProjectOptions",
@@ -8361,7 +8406,7 @@
     },
     {
       "name": "ProjectConverter",
-      "since": "25.6",
+      "since": "26.2",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/projectconverter",
       "members": [
         {
@@ -8415,7 +8460,7 @@
           "className": "ProjectConverter",
           "name": "exportAsFinalCutProXML",
           "kind": "static",
-          "since": "25.6",
+          "since": "26.2",
           "description": "Export a sequence as Final Cut Pro XML to the specified output file path.",
           "parameters": [
             {
@@ -8449,6 +8494,8 @@
           ],
           "returns": "Promise<boolean>",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/projectconverter#exportasfinalcutproxml",
+          "documentedSince": "25.6",
+          "compatibilityNote": "The current official ProjectConverter reference states Since 26.2. The pinned reference has an older label.",
           "result": {
             "kind": "boolean"
           }
@@ -8458,7 +8505,7 @@
           "className": "ProjectConverter",
           "name": "exportAsOpenTimelineIO",
           "kind": "static",
-          "since": "25.6",
+          "since": "26.2",
           "description": "Export a sequence as OpenTimelineIO to the specified output file path.",
           "parameters": [
             {
@@ -8492,11 +8539,14 @@
           ],
           "returns": "Promise<boolean>",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/projectconverter#exportasopentimelineio",
+          "documentedSince": "25.6",
+          "compatibilityNote": "The current official ProjectConverter reference states Since 26.2. The pinned reference has an older label.",
           "result": {
             "kind": "boolean"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "ProjectItem",
@@ -11321,7 +11371,7 @@
           "className": "TickTime",
           "name": "timecodeToTime",
           "kind": "static",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Convert a timecode string to a TickTime using the current display format",
           "parameters": [
             {
@@ -11356,6 +11406,8 @@
           ],
           "returns": "TickTime",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/ticktime#timecodetotime",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "ref",
             "name": "TickTime"
@@ -11366,7 +11418,7 @@
           "className": "TickTime",
           "name": "timeToTimecode",
           "kind": "static",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Convert a TickTime to a string using the current display format",
           "parameters": [
             {
@@ -11402,6 +11454,8 @@
           ],
           "returns": "string",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/ticktime#timetotimecode",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "string"
           }
@@ -11597,11 +11651,13 @@
           "className": "TimeDisplay",
           "name": "constructor",
           "kind": "constructor",
-          "since": "25.6",
+          "since": "27.0",
           "description": "Constructs a TimeDisplay object",
           "parameters": [],
           "returns": "TimeDisplay",
           "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/timedisplay#constructor",
+          "documentedSince": "25.6",
+          "compatibilityNote": "Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.",
           "result": {
             "kind": "ref",
             "name": "TimeDisplay"
@@ -13075,7 +13131,7 @@
     },
     {
       "name": "WorkAreaUtils",
-      "since": "25.6",
+      "since": "26.5",
       "source": "https://developer.adobe.com/premiere-pro/uxp/ppro-reference/classes/workareautils",
       "members": [
         {
@@ -13255,7 +13311,8 @@
             "kind": "boolean"
           }
         }
-      ]
+      ],
+      "documentedSince": "25.6"
     },
     {
       "name": "OperationCompleteEvent",

@@ -580,3 +580,116 @@ test('assistant Markdown renders in restored and growing chat messages without a
   assert.match(body.textContent, /<script>alert\(1\)<\/script>/);
   assert.match(body.textContent, /ссылка \(https:\/\/example\.com\/\) alt/);
 });
+
+test('Settings previews and removes only confirmed superseded backups in the exact project', { timeout: 30000 }, async t => {
+  const { runChatService } = await import('../mcp/chat-service.mjs');
+  const { atomicWrite } = await import('../mcp/file-bridge.mjs');
+  const root = await mkdtemp(join(tmpdir(), 'premiere-chat-backup-settings-'));
+  const location = join(root, 'mcp-bridge'), stateDir = join(root, 'state');
+  const host = hostFixture();
+  const project = await host.getActiveProject();
+  const originalPath = project.path;
+  const chatId = randomUUID();
+  let activeSequence = await project.getActiveSequence();
+  project.getActiveSequence = async () => activeSequence;
+  const older = { guid: 'older', name: 'Older confirmed backup' };
+  const current = { guid: 'current', name: 'Current backup' };
+  const other = { guid: 'other', name: 'Other conversation backup' };
+  const authorized = { guid: 'authorized', name: 'Authorized backup' };
+  const sequences = [activeSequence, older, current, other, authorized];
+  project.getSequences = async () => sequences;
+  const bridge = new UxpBridge(host, () => {});
+  const execute = bridge.execute.bind(bridge);
+  const writes = [];
+  bridge.execute = async (request, directory) => {
+    if (request.command === 'get_capabilities') return {
+      workingSequences: sequences.slice(1).map(s => ({ projectId: project.guid, id: s.guid })),
+      authorizedSequences: [{ projectId: project.guid, backupSequenceId: authorized.guid }],
+    };
+    if (request.command !== 'delete_working_sequence') return execute(request, directory);
+    writes.push(request.args);
+    const { sequenceId } = request.args;
+    const index = sequences.findIndex(s => s.guid === sequenceId);
+    assert.ok(index > 0);
+    sequences.splice(index, 1);
+    return { deletedSequenceId: sequenceId, saved: false };
+  };
+  const parent = folderAdapter(root);
+  const entries = parent.getEntries;
+  parent.getEntries = async () => [
+    ...(await entries()).filter(item => item.name !== 'mcp-bridge'),
+    Object.assign(folderAdapter(location), { name: 'mcp-bridge', isFolder: true }),
+  ];
+  const auto = new AutoConnection(async () => parent, bridge, host, () => {});
+  const controller = new AbortController();
+  const codex = { async start() {}, close() {} };
+  const service = runChatService({ stateDir, codex, signal: controller.signal, location });
+  service.catch(() => {});
+  t.after(async () => {
+    controller.abort();
+    try { await service; } finally {
+      auto.stop();
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+  await auto.start();
+  const waitFor = predicate => until(async () => {
+    const view = await readFile(join(location, CHAT_VIEW), 'utf8').then(JSON.parse).catch(() => null);
+    return view && predicate(view) && view;
+  });
+  async function send(view, action, options = {}) {
+    const id = randomUUID();
+    await atomicWrite(join(location, 'project-chat-request-' + id + '.json'), {
+      version: 1, id, bridgeId: view.bridgeId, session: view.session, action, expiresAt: Date.now() + 25000,
+      scope: { id: view.scope.id, path: view.scope.path }, ...options,
+    });
+    return waitFor(x => x.receipt?.id === id);
+  }
+  const view = await waitFor(x => x.online);
+  assert.equal(view.preferences.backupsInBin, true);
+  await send(view, 'set-backup-folder', { scope: undefined, backupsInBin: false });
+  assert.equal((await waitFor(x => x.preferences.backupsInBin === false)).preferences.backupsInBin, false);
+  assert.equal(JSON.parse(await readFile(join(stateDir, 'history.json'), 'utf8')).backupsInBin, false);
+  const receipt = async (sequence, createdAt, options = {}) => {
+    const lease = randomUUID();
+    await atomicWrite(join(stateDir, 'premiere-chat-copy-' + lease + '.json'), {
+      lease, createdAt, projectId: project.guid, projectPath: originalPath, session: view.session,
+      chatId, sourceId: activeSequence.guid, backupId: sequence.guid,
+      work: { id: 'work-' + sequence.guid, backup: { id: sequence.guid } }, ...options,
+    });
+  };
+  await receipt(older, 1);
+  await receipt(authorized, 2);
+  await receipt(current, 3);
+  await receipt(other, 4, { chatId: randomUUID() });
+  const forged = await send(view, 'cleanup-backups', { cleanupToken: randomUUID() });
+  assert.match(forged.receipt.error, /Preview older backups/);
+  await send(view, 'preview-backups');
+  const first = await waitFor(x => x.backupCleanup?.status === 'preview');
+  assert.deepEqual(first.backupCleanup.entries, [{ id: older.guid, name: older.name }]);
+  assert.equal(writes.length, 0);
+  const original = activeSequence;
+  activeSequence = older;
+  await send(first, 'cleanup-backups', { cleanupToken: first.backupCleanup.token });
+  await waitFor(x => x.backupCleanup?.status === 'changed');
+  assert.equal(writes.length, 0);
+  activeSequence = original;
+  await send(view, 'preview-backups');
+  const fresh = await waitFor(x => x.backupCleanup?.status === 'preview');
+  project.path = '/fixture/same-guid-copy.prproj';
+  await send({ ...fresh, scope: { id: project.guid, path: project.path } }, 'cleanup-backups', {
+    cleanupToken: fresh.backupCleanup.token,
+  });
+  assert.equal(writes.length, 0);
+  project.path = originalPath;
+  await waitFor(x => x.scope?.path === originalPath);
+  await send(view, 'cleanup-backups', { cleanupToken: fresh.backupCleanup.token });
+  const result = await waitFor(x => x.backupCleanup?.status === 'removed');
+  assert.equal(result.backupCleanup.removed, 1);
+  assert.deepEqual(writes.map(x => [x.sequenceId, x.expectedProjectPath, x.expectedSequenceName]),
+    [[older.guid, originalPath, older.name]]);
+  assert.deepEqual(sequences, [original, current, other, authorized]);
+  const repeated = await send(view, 'cleanup-backups', { cleanupToken: fresh.backupCleanup.token });
+  assert.match(repeated.receipt.error, /Preview older backups/);
+  assert.equal(writes.length, 1);
+});

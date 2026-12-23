@@ -210,26 +210,41 @@ export async function generateReference(cache = 'build/adobe-reference') {
     'EncoderManager#setSidecarXMPEnabled': '26.3',
     'EncoderManager#startBatchEncode': '26.3',
     'ProjectConverter.exportAAF': '26.3',
+    'ProjectConverter.exportAsFinalCutProXML': '26.2',
+    'ProjectConverter.exportAsOpenTimelineIO': '26.2',
+    'TickTime.timeToTimecode': '27.0',
+    'TickTime.timecodeToTime': '27.0',
+    'new TimeDisplay': '27.0',
     'SourceMonitor.setPosition': '26.3',
     'Transcript.querySupportedLanguages': '26.3',
     'Transcript.hasTranscript': '26.3',
   };
-  for (const cls of classes)
+  const classMinimums = {
+    ProjectConverter: '26.2',
+    MediaManager: '26.5',
+    WorkAreaUtils: '26.5',
+    C2PAService: '26.5',
+    ObjectMaskUtils: '26.3',
+    MogrtText: '27.0',
+    MogrtComment: '27.0',
+  };
+  for (const cls of classes) {
+    const minimum = classMinimums[cls.name];
+    if (minimum && minimum.localeCompare(cls.since, undefined, { numeric: true }) > 0) {
+      cls.documentedSince = cls.since;
+      cls.since = minimum;
+    }
     for (const m of cls.members) {
-      const v =
-        overrides[m.id] ??
-        (['MediaManager', 'WorkAreaUtils', 'C2PAService'].includes(cls.name)
-          ? '26.5'
-          : cls.name === 'ObjectMaskUtils'
-            ? '26.3'
-            : undefined);
+      const v = overrides[m.id] ?? minimum;
       if (v && v.localeCompare(m.since, undefined, { numeric: true }) > 0) {
         m.documentedSince = m.since;
         m.since = v;
         m.compatibilityNote =
           m.id === 'Project#closeSequence'
             ? 'Minimum corrected against the current official Project reference (checked 2026-10-29), which states Since 26.2; the pinned page has an older label.'
-            : 'Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.';
+            : m.id.startsWith('ProjectConverter.') && v === '26.2'
+              ? 'The current official ProjectConverter reference states Since 26.2. The pinned reference has an older label.'
+              : 'Minimum corrected against the official Adobe UXP changelog; the reference page has an older Since label.';
       }
       m.result = typeSchema(m.returns);
       for (const p of m.parameters) {
@@ -240,6 +255,7 @@ export async function generateReference(cache = 'build/adobe-reference') {
         p.schema = typeSchema(p.type);
       }
     }
+  }
   const sdkVersion = JSON.parse(
     await readFile('node_modules/@adobe/premierepro/package.json', 'utf8'),
   ).version;

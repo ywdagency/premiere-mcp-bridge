@@ -20,10 +20,17 @@ test("exhaustive expansion matrix stays aligned with the catalog, routes, versio
     COMMAND_LIST.map((entry) => `premiere_${entry.command}`),
   );
   assert.equal(matrix.workflowCoverage.adobeDocsCommit, matrix.provenance.commit);
+  assert.equal(new Set(matrix.workflowCoverage.workflows.map(workflow => workflow.id)).size,
+    matrix.workflowCoverage.workflows.length);
   for (const workflow of matrix.workflowCoverage.workflows) {
     assert.ok(workflow.implementation && workflow.nativeVerification && workflow.missing);
     for (const id of workflow.members) assert.ok(matrix.members.some(m => m.id === id));
     for (const route of workflow.exposedTools) assert.ok(routes.has(route));
+    for (const step of workflow.steps ?? []) {
+      assert.ok([...workflow.exposedTools, ...(workflow.panelOnlyTools ?? [])].includes(step.tool));
+      assert.ok(step.purpose);
+      if (step.memberId) assert.ok(workflow.members.includes(step.memberId));
+    }
   }
   assert.equal(matrix.workflowCoverage.workflows.find(w => w.id === 'lossless-custom-replace-and-restore').exposedTools.length, 0);
   for (const member of matrix.members) {
