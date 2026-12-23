@@ -89,8 +89,8 @@ Until that strategy passes the [pilot](live-test-plan.md#render-batches-and-alph
 automatic overwrite and a claimed “restore” command would be unsafe. A full-source
 render must preserve original dimensions, frame rate and transparency, and each
 cut/repeated occurrence must retain its own source In/Out, timeline position,
-track, disabled state, Motion/Opacity, keys and speed. A fresh verified direct
-backup and scoped authorization are still required for an existing timeline.
+track, disabled state, Motion/Opacity, keys and speed. Since 0.4.25 the bridge keeps no backups and asks for no authorization, so an automatic
+replacement on an existing timeline needs its own verified strategy first.
 Concurrent manual changes must stop the operation; an old snapshot never
 authorizes reverting the current source.
 

@@ -11,4 +11,4 @@ Exact project IDs, clip preconditions, one-time operation receipts, the project-
 
 ## Verification
 
-Automated tests, type check and build pass against an in-memory host only. This build has not been run in Premiere. The timeline editing tools have no native run yet.
+Automated tests, type check and build pass against an in-memory host. Live in Premiere 27.0.1 on macOS: doctor reported version 0.4.25 with no missing commands; reads of tracks, sequence settings (unset In/Out now null), clips and markers worked; one marker was added, read back and removed on the original sequence. Clip edits have no live run yet.

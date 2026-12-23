@@ -4,11 +4,21 @@
 
 Add 13 tools: `find_silence`, `find_audio_offset`, `check_export`, `get_sequence_transcript`, `cut_words`, `add_transcript_captions`, `transcribe_clip`, `copy_effects`, `fade_audio`, `create_subclip`, `attach_proxy`, `relink_media` and `list_offline_media`. The first three run FFmpeg on files inside the project folder with fixed arguments. See [0.4.26](docs/release/candidate-0.4.26.md).
 
-Add the [premiere-editing agent skill](skills/premiere-editing/SKILL.md) with recipes for common edits.
+Add the [premiere-editing agent skill](skills/premiere-editing/SKILL.md) with recipes for common edits. The server lists 91 tools, 34 of them read-only.
+
+Tighten `find_audio_offset`: `reliable` now also needs matching waveforms or a much clearer match, so different speech with a similar rhythm is not reported as the same sound. `list_offline_media` no longer offers After Effects project files as replacement media. Update parse5 to 8.1.1 and cross-spawn to 7.1.2.
 
 ## 0.4.25 — local candidate
 
 Edit original sequences directly: working copies, backup checks and per-sequence authorization are removed, and `delete_working_sequence` becomes `delete_sequence`. The panel is one status line. Remove the in-panel chat, its companion and the update check together with the network and browser-launch permissions.
+
+## 0.4.24 — local candidate
+
+Add `add_captions` and `set_graphic_text` (Premiere 27.0) for animated subtitles from `.mogrt` templates, and `animate_clip` for keyframed position, scale, rotation, anchor and opacity. `list_clip_effects` shows the text of graphic templates. See [0.4.24](docs/release/candidate-0.4.24.md).
+
+## 0.4.23 — local candidate
+
+Add 31 [named editing tools](docs/editing-tools.md) for reading the timeline, placing, removing, splitting and cutting clips, effects and keyframes, transitions, markers, tracks, sequence settings, transcripts and exports. See [0.4.23](docs/release/candidate-0.4.23.md).
 
 ## 0.4.22 — local candidate
 

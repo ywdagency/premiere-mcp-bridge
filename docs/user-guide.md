@@ -4,7 +4,7 @@ The plugin connects Premiere to a local AI client. You give the client a task in
 
 ## Install and make the first connection
 
-Follow [installation](installation.md) for the exact reviewed version. You need macOS, Node.js 22+, Creative Cloud Desktop, Premiere and a local MCP-capable client. Adobe and the AI client have their own accounts/licensing. This preview was natively checked on Premiere 26.5 / Apple Silicon; other configurations are not collectively verified.
+Follow [installation](installation.md) for the exact reviewed version. You need macOS, Node.js 22+, Creative Cloud Desktop, Premiere and a local MCP-capable client. Adobe and the AI client have their own accounts/licensing. The published preview was natively checked on Premiere 26.5. The 0.4.25 and 0.4.26 candidates were read-checked on Premiere 27.0.1 on macOS. Other configurations are not collectively verified.
 
 Install the matching CCX through the documented CLI, enable Premiere Developer Mode, then open Window → UXP Plugins → Premiere MCP Bridge. Open/trust the source clone in Codex and reconnect its MCP process; other clients merge the JSON described in [client setup](clients.md). The server runs on the same computer and user account as Premiere. No bridge URL, API key or connection folder is needed.
 

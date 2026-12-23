@@ -79,8 +79,7 @@ references, pass them between hosts, or infer cross-application asset identity.
 Session reload invalidation remains host-specific. An adapter must not acquire
 ownership of another client's work simply because a combined server routes calls.
 
-Keep command-specific project preconditions, editing policy, source protection,
-undo boundaries, backup requirements and file authorization. There is no common
+Keep command-specific project preconditions, editing policy, undo boundaries and file-path validation. There is no common
 editing toggle that can silently widen either host's access. No implicit saves,
 application launches, UI changes or cross-host edits are introduced by composition.
 No public arbitrary code, eval, shell or unrestricted native property traversal.

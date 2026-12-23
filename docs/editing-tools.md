@@ -62,4 +62,4 @@ Clip speed, reverse and freeze frame; creating or editing caption-track items; a
 
 ## Verification
 
-Fixture tests only, except `add_marker` and `remove_marker`, which ran in Premiere 27.0. The FFmpeg tools were tested on generated files. Check the rest on a disposable project first, especially cutting, `add_clip`, keyframe time bases, volume scale, templates, `copy_effects`, `relink_media` and the exports.
+Live in Premiere 27.0.1: `add_marker` and `remove_marker` on an original sequence (one marker added, read back and removed, nothing else changed). Read-only checks on the open project: tracks, clips, markers, effects, `list_offline_media`, `get_sequence_transcript` (the sources had no transcript, so no words), and the FFmpeg tools `find_silence`, `find_audio_offset` and `check_export` on project files. The FFmpeg tools were also tested on generated files, and `find_audio_offset` on real speech with simulated second microphones. Everything else is fixture-tested only. Check cutting, `add_clip`, keyframe time bases, volume scale, templates, `copy_effects`, `relink_media`, the exports and real two-recorder sync on a disposable project first.

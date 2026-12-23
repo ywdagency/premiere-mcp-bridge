@@ -27,10 +27,10 @@ Prefer to install the plugin yourself? Download the [CCX and SHA-256](https://gi
 Already connected? Copy this request into the local agent you use with Premiere:
 
 ```text
-Study https://github.com/ywdagency/premiere-mcp-bridge and update both the Premiere plugin and the local MCP server to preview v0.4.18, following INSTALL.md and docs/installation.md. Preserve my existing MCP server registration, access mode, unrelated client configuration and plugin data. Do not uninstall the plugin, delete its data or revoke its folder approval. Do not change my edit or save/restart Premiere automatically. Guide me through any required Premiere restart and client reconnect, then verify the executing version with doctor and the remembered folder access with premiere_get_file_access. Reuse an existing grant without asking me to select the folder again.
+Study https://github.com/ywdagency/premiere-mcp-bridge and update both the Premiere plugin and the local MCP server to preview v0.4.18, following INSTALL.md and docs/installation.md. Preserve my existing MCP server registration, access mode, unrelated client configuration and plugin data. Do not uninstall the plugin or delete its data. Do not change my edit or save/restart Premiere automatically. Guide me through any required Premiere restart and client reconnect, then verify the executing version with doctor and the file root with premiere_get_file_access. Do not ask me to select a folder: there is none.
 ```
 
-The CCX updates the plugin; the matching Node source and client configuration must also be updated. Normal same-ID upgrades retain folder approval, although Adobe can invalidate a saved token. Panel Reload only restarts transport. See [updating an existing installation](docs/installation.md#updating-an-existing-installation) for the exact route and recovery.
+The CCX updates the plugin; the matching Node source and client configuration must also be updated. There is no folder approval any more: the file root follows the open project (see [file access](#running-stopping-and-file-access)). Panel Reload only restarts transport. See [updating an existing installation](docs/installation.md#updating-an-existing-installation) for the exact route and recovery.
 
 ## What you can do
 

@@ -1,5 +1,7 @@
 # Joint live verification plan
 
+> Historical plan from before 0.4.25. Its backup, authorization and working-copy steps no longer apply. Current evidence is in [docs/release](release/README.md).
+
 This is a **plan**, not evidence. No native writes, project import/close/save,
 installation, reload or AE operation were performed by the API-expansion work.
 The owner subsequently requested final build checks. Execute only the authorized

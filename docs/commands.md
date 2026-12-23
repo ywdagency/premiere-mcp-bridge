@@ -76,8 +76,6 @@ Edits apply directly to the sequence you name, including an original. The bridge
 
 Native marker creation on Premiere 26.5 requires a contiguous argument prefix: when supplying startTime, include markerType; when supplying comments, also include duration. Sparse middle arguments are rejected with INVALID_API_ARGUMENT before host invocation. Trailing optional arguments may still be omitted according to the catalog. Full-argument Comment marker creation was tested natively; not every optional variant is verified.
 
-## Explicit file-access revocation (candidate0.3.10)
-
 ## Render-batch candidate
 
 `premiere_render_batch` queues 1–10 distinct `ClipProjectItem` handles with one

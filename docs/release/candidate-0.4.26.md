@@ -1,6 +1,6 @@
 # Local candidate 0.4.26
 
-This unpublished build adds 13 [named editing tools](../editing-tools.md).
+This unpublished build adds 13 [named editing tools](../editing-tools.md). The server lists 91 tools, 34 of them read-only, and the [premiere-editing agent skill](../../skills/premiere-editing/SKILL.md) ships in `skills/premiere-editing`. Dependencies parse5 8.1.1 and cross-spawn 7.1.2 are updated; `npm audit` reports no vulnerabilities.
 
 - Sound: `find_silence`, `find_audio_offset`, `fade_audio`.
 - Speech: `transcribe_clip`, `get_sequence_transcript`, `cut_words`, `add_transcript_captions`.
