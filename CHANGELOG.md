@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.22 — local candidate
+
+File access follows the open Premiere project: the folder of the saved `.prproj`, or its parent for a `project-files` folder, re-derived for every file request. The folder picker, Files button, stored folder token and `forget_file_access` command are removed, and the old token is deleted on startup. The plugin now requests Adobe filesystem `fullAccess`; the bridge refuses unsaved projects and shared locations and keeps the per-file UXP and Node checks. See [0.4.22](docs/release/candidate-0.4.22.md).
+
 ## 0.4.16 — public preview
 
 Add a macOS project chat to the Premiere panel with a local Codex or Claude Code companion, saved conversations, streaming replies and Stop. Preserve unsent messages during a busy Codex session and retry in place after a confirmed refusal. Keep agent authentication in the installed clients. See [0.4.16 verification](docs/release/candidate-0.4.16.md).

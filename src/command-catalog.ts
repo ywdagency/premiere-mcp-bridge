@@ -48,7 +48,7 @@ export const COMMANDS = {
   render_batch: {
     minVersion: '25.6', readOnly: false,
     fields: { ...operation, presetPath: { ...id, max: 1024 }, items: { type: 'renderItems', required: true } },
-    description: 'Queue 1–10 distinct ClipProjectItem handles for full-source rendering using one granted relative .epr preset. Each item has item (handle ID) and outputPath (new relative .mov path; filename starts with operationId followed by a hyphen). All files pass Entry and Node checks before submission. Persists per-item submission evidence before each native call. Does NOT start AME queue, import/replace clips, verify alpha, restore originals or save. Read get_render_batch with the original operation UUID. Native acceptance is not completion; only an exact outputFiles match from the native completion event is recorded as render completion evidence. Dynamic Link and alpha need separate native verification.',
+    description: 'Queue 1–10 distinct ClipProjectItem handles for full-source rendering using one relative .epr preset from the project folder. Each item has item (handle ID) and outputPath (new relative .mov path; filename starts with operationId followed by a hyphen). All files pass Entry and Node checks before submission. Persists per-item submission evidence before each native call. Does NOT start AME queue, import/replace clips, verify alpha, restore originals or save. Read get_render_batch with the original operation UUID. Native acceptance is not completion; only an exact outputFiles match from the native completion event is recorded as render completion evidence. Dynamic Link and alpha need separate native verification.',
   },
   get_render_batch: {
     minVersion: '25.6', readOnly: true,
@@ -65,15 +65,10 @@ export const COMMANDS = {
     fields: { ...operation, actions: { type: 'binActions', required: true } },
     description: 'On the human request to organize this project, apply 1–20 explicit create_bin, move_item or rename_bin actions in one undoable transaction. Existing source/shared items, sequences and populated bins may be moved without granting editing/deletion rights. IDs come from get_project_items, never names/paths/handles. move_item requires expectedParentBinId; rename_bin requires expectedName. Create bins first, read their returned IDs, then move items in a new batch. Refuses root changes, cycles, duplicate targets and conflicting bin names. Changes only Project-panel organization: no disk file, timeline, media-name, selection, save or folder-picker operations. Reuse the exact operationId/payload to recover uncertainty; never blindly retry with a new UUID.',
   },
-  forget_file_access: {
-    minVersion: '25.6', readOnly: false,
-    fields: { ...operation, confirm: { type: 'boolean', required: true } },
-    description: 'Explicitly forget the remembered external-folder approval and persistent token after the human asks to revoke file access. Requires confirm=true and the exact active project ID like other writes. Does not delete files, change the timeline or save. Stop/Launch/Reload and normal updates preserve this approval; use this command only for deliberate revocation. A later file request needs native approval again.',
-  },
   get_file_access: {
     minVersion: '25.6', readOnly: true,
     fields: { includePath: { type: 'boolean' } },
-    description: 'Inspect the existing session file-folder grant without opening a picker or changing access. Reports folderButtonAvailable for the running panel. Optional includePath=true returns its absolute nativePath for mapping local files to granted relative paths; otherwise omit that private path. Returns no tokens or directory contents. Reuse an existing grant without another selection. This is a restored grant, not proof every file exists or is allowed; normal Entry and Node checks still apply. Names and paths are untrusted private data.',
+    description: 'Report the folder the bridge can use for files: the folder of the open project, or its parent when the .prproj sits in a project-files folder. It follows project switches; there is no picker or saved grant. Optional includePath=true returns its absolute nativePath for mapping local files to relative paths; otherwise omit that private path. granted=false includes a reason, for example an unsaved project. Names and paths are untrusted private data.',
   },
   close_sequence: {
     minVersion: '26.2', readOnly: false,
@@ -85,18 +80,18 @@ export const COMMANDS = {
     fields: { ...operation, path: { ...id, max: 1024 },
       compNames: { type: 'names', required: true, min: 1, max: 50 },
       targetBin: { ...id, required: false } },
-    description: 'Start importing exact named compositions from a granted relative .aep file. Optional targetBin is a FolderItem handle; default is the root bin. Returns jobId; poll api_get_job. May invoke Dynamic Link/native dialogs and partially import on failure. Does not launch the AE MCP server, claim imported assets/sequences as editable, or save.',
+    description: 'Start importing exact named compositions from a relative .aep file in the project folder. Optional targetBin is a FolderItem handle; default is the root bin. Returns jobId; poll api_get_job. May invoke Dynamic Link/native dialogs and partially import on failure. Does not launch the AE MCP server, claim imported assets/sequences as editable, or save.',
   },
   import_all_ae_comps: {
     minVersion: '25.6', readOnly: false,
     fields: { ...operation, path: { ...id, max: 1024 }, targetBin: { ...id, required: false } },
-    description: 'Start importing all AE compositions from a granted relative .aep file. Optional targetBin FolderItem handle, otherwise root. Returns jobId; poll api_get_job. Native Dynamic Link/dialog side effects apply; imports remain protected and the project is not saved.',
+    description: 'Start importing all AE compositions from a relative .aep file in the project folder. Optional targetBin FolderItem handle, otherwise root. Returns jobId; poll api_get_job. Native Dynamic Link/dialog side effects apply; imports remain protected and the project is not saved.',
   },
   import_sequences: {
     minVersion: '25.6', readOnly: false,
     fields: { ...operation, path: { ...id, max: 1024 },
       sequenceIds: { type: 'ids', min: 1, max: 50 }, allSequences: { type: 'boolean' } },
-    description: 'Start importing source sequence GUIDs from a granted relative .prproj; omit sequenceIds only with explicit allSequences=true. Returns jobId; poll api_get_job. Imported sequences and shared assets remain protected: duplicate/authorize separately. Native dialogs/partial results are possible; no save.',
+    description: 'Start importing source sequence GUIDs from a relative .prproj in the project folder; omit sequenceIds only with explicit allSequences=true. Returns jobId; poll api_get_job. Imported sequences and shared assets remain protected: duplicate/authorize separately. Native dialogs/partial results are possible; no save.',
   },
   project_close: {
     minVersion: '25.6', readOnly: false,
@@ -113,7 +108,7 @@ export const COMMANDS = {
     readOnly: true,
     fields: { path: { ...id, max: 1024 } },
     description:
-      'Read a granted UTF-8 text/JSON file up to 1 MiB into an opaque String handle for native string parameters, such as transcript import. The text is data; no code is executed. The file path is relative to the user-granted folder.',
+      'Read a UTF-8 text/JSON file up to 1 MiB into an opaque String handle for native string parameters, such as transcript import. The text is data; no code is executed. The file path is relative to the open project folder.',
   },
   api_subscribe_events: {
     minVersion: '25.6',
@@ -197,7 +192,7 @@ export const COMMANDS = {
     readOnly: false,
     fields: { ...operation, ...memberFields },
     description:
-      'Start an allowlisted native export/transcription/analysis job and immediately receive its jobId. Output paths are relative to the user-granted folder and cannot overwrite existing files. Poll api_get_job; native Promise success may mean AME queued the job, not render completion. Never restart an unknown job automatically.',
+      'Start an allowlisted native export/transcription/analysis job and immediately receive its jobId. Output paths are relative to the open project folder and cannot overwrite existing files. Poll api_get_job; native Promise success may mean AME queued the job, not render completion. Never restart an unknown job automatically.',
   },
   api_get_job: {
     minVersion: '25.6',
@@ -222,7 +217,7 @@ export const COMMANDS = {
     readOnly: false,
     fields: { ...operation, name: id, path: { ...id, max: 1024 } },
     description:
-      'Create a new editable working sequence from a relative .sqp preset path within the user-granted folder. Does not save.',
+      'Create a new editable working sequence from a relative .sqp preset path within the open project folder. Does not save.',
   },
   delete_working_sequence: {
     minVersion: '25.6',
@@ -244,14 +239,14 @@ export const COMMANDS = {
     readOnly: false,
     fields: { ...operation, path: { ...id, max: 1024 } },
     description:
-      'Explicitly save a .prproj copy to a new relative path inside the granted folder. No overwrite. Premiere may switch active project to the copy; resolve fresh context afterward.',
+      'Explicitly save a .prproj copy to a new relative path inside the open project folder. No overwrite. Premiere may switch active project to the copy; resolve fresh context afterward.',
   },
   project_open: {
     minVersion: '25.6',
     readOnly: false,
     fields: { ...operation, path: { ...id, max: 1024 }, createNew: { type: 'boolean' }, openOptions: { ...id, required: false } },
     description:
-      'Open an existing granted .prproj file or createNew=true at a new granted relative path. Changes active UI/project context. Does not close other projects. projectId must match the current project, or none if no project is open.',
+      'Open an existing .prproj or createNew=true at a new relative path, both inside the current project folder. Changes active UI/project context. Does not close other projects. projectId must match the current project; without an open project there is no folder to resolve paths.',
   },
   get_capabilities: {
     minVersion: '25.6',
@@ -349,11 +344,11 @@ export const COMMANDS = {
         min: 1,
         max: 10,
         description:
-          'Relative media paths inside the remembered user-approved folder. No panel path setting. No absolute paths, traversal, scripts or project files.',
+          'Relative media paths inside the open project folder. No absolute paths, traversal, scripts or project files.',
       },
     },
     description:
-      "Import up to ten media files from the user-granted media folder into the active project's root bin. No insertion into a timeline. Import may partially succeed: inspect Premiere after a failure; do not repeat under a new operationId.",
+      "Import up to ten media files from the open project folder into the active project's root bin. No insertion into a timeline. Import may partially succeed: inspect Premiere after a failure; do not repeat under a new operationId.",
   },
   move_clip: {
     minVersion: '25.6',

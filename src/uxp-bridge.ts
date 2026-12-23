@@ -56,6 +56,11 @@ export class UxpBridge {
   private failedFileRequest?: string;
 
   get requestActive(): boolean { return !!this.activeRequest; }
+  get requestProjectId(): string | undefined {
+    const projectId = this.activeRequest?.args.projectId;
+    return typeof projectId === 'string' ? projectId : undefined;
+  }
+  private fileRoot?: { request: ReadRequest; root: string };
 
   constructor(
     private readonly host: InspectionHost,
@@ -66,7 +71,7 @@ export class UxpBridge {
 
   async start(folder: UxpFolder): Promise<boolean> {
     const startedAtGeneration = this.generation;
-    // Use entries returned by the picker-granted folder. Some host lookups via
+    // Use entries listed from the folder itself. Some host lookups via
     // getEntry resolve through a blob: URL and fail before reading bridge.json.
     const markerFile = (await folder.getEntries()).find(
       (entry) => entry.name === MARKER_FILE && entry.isFile,
@@ -263,6 +268,10 @@ export class UxpBridge {
     const request = this.activeRequest, generation = this.generation;
     if (!request)
       throw new BridgeError('FILE_CHECK_UNAVAILABLE', 'File access requires an active brokered MCP request.');
+    // One request never spans two project folders.
+    if (this.fileRoot?.request === request && this.fileRoot.root !== root)
+      throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The project folder changed during this request.');
+    this.fileRoot = { request, root };
     return () => this.authorizeFileScoped(root, relative, mode, request, generation);
   }
 

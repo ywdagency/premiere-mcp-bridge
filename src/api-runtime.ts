@@ -1050,7 +1050,7 @@ export class PremiereApi {
     )
       throw new BridgeError(
         'INVALID_API_ARGUMENT',
-        'Exports require an explicit granted output path.',
+        'Exports require an explicit output path in the project folder.',
       );
     if (this.jobs.size >= 100)
       throw new BridgeError(

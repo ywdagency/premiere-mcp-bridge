@@ -7,6 +7,7 @@ export * from './dispatcher';
 export * from './uxp-bridge';
 export * from './auto-connection';
 export * from './file-access';
+export * from './project-root';
 
 export * from './api-runtime';
 export * from './api-policy';

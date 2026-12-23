@@ -79,7 +79,7 @@ See the [0.4.18 verification](release/candidate-0.4.18.md) for current package, 
 
 Use a new clone of the exact v0.4.18 tag and the same onboard --release validation/install route. Preserve the plugin ID, plugin-owned storage, receipts and unrelated client configuration. Do not uninstall, delete data or restart/save Premiere automatically. Update the chosen client's server path/configuration to the matching clone and reconnect; installing a CCX alone does not update an agent's Node server. If Adobe leaves an old runtime loaded, the human should save work and normally restart Premiere, then run doctor until it reports 0.4.18 and no missing commands.
 
-Normal same-ID updates preserve remembered approval. Version 0.3.8 has an older Stop action that clears it; close that runtime normally rather than using Stop as an upgrade step. Folder movement, uninstall, token invalidation or already lost approval can still require one native folder consent on a real file request. The project location alone does not grant file access.
+Published previews up to 0.4.18 use a picked folder. From 0.4.22 there is no picker: Adobe asks you to accept full filesystem access when the package is installed or updated, the old folder token is removed, and file access follows the open project's folder.
 
 ## Enable project chat on macOS
 

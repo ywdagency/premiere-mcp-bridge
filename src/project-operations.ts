@@ -42,7 +42,7 @@ function inputPath(value: unknown, extension: string): string {
   )
     throw new BridgeError(
       "INVALID_API_ARGUMENT",
-      `Use a granted relative ${extension} file path.`,
+      `Use a relative ${extension} file path in the project folder.`,
     );
   return value;
 }

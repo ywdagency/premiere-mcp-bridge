@@ -6,11 +6,12 @@ import { PremiereApi } from './api-runtime';
 import { PremiereControl } from './premiere-control';
 import { PLUGIN_VERSION } from './identity';
 import { describeFileAccess } from './file-access';
+import { openProjectFolder } from './project-root';
 import { ProjectChatPanel, ChatFolder } from './project-chat';
 import { UpdateChecker } from './updates';
 
 declare function require(name: string): any;
-interface GrantedFolder extends UxpFolder {
+interface ProjectFolder extends UxpFolder {
   name: string;
   nativePath: string;
   isFolder: boolean;
@@ -24,25 +25,20 @@ interface MediaEntry extends UxpFile {
 const ppro = require('premierepro') as Premiere.premierepro;
 const { entrypoints, storage, host, versions, shell } = require('uxp');
 const fs = storage.localFileSystem;
-let mediaFolder: GrantedFolder | undefined;
 let connected = false;
 let connectionEnabled = true;
 let restarting = false;
 let activityText = 'Starting…';
 let wired = false;
+let connectionGeneration = 0;
 let connectionError = '';
 let chatNotice = '';
-let mediaError = '';
-let accessGeneration = 0;
-let mediaRequest: Promise<void> | undefined;
-let choosingMedia = false;
-let folderHover = false;
-let folderFocus = false;
-const MEDIA_TOKEN = 'premiere-mcp-media-folder';
 const mediaExtension =
   /\.(mp4|mov|mxf|avi|mkv|webm|mp3|wav|aif|aiff|flac|m4a|aac|jpg|jpeg|png|tif|tiff|webp|bmp|psd)$/i;
 let localPreferences: Storage | undefined;
 try { if (typeof localStorage !== 'undefined') localPreferences = localStorage; } catch { /* Optional storage. */ }
+// Drop the folder token saved by releases that used a folder picker.
+try { localPreferences?.removeItem('premiere-mcp-media-folder'); } catch { /* Optional storage. */ }
 const updates = new UpdateChecker({
   installedVersion: PLUGIN_VERSION, hostVersion: host.version, storage: localPreferences,
   fetcher: typeof fetch === 'function' ? fetch : undefined, onChange: render,
@@ -91,7 +87,7 @@ function render(): void {
     if (label) label.textContent = connection.textContent;
     const control = document.getElementById('connection-control');
     if (control) control.className = connectionEnabled ? 'action stop' : 'action launch';
-    const hint = connectionEnabled ? 'Pause the agent connection. Folder access stays saved.' : 'Resume the agent connection.';
+    const hint = connectionEnabled ? 'Pause the agent connection.' : 'Resume the agent connection.';
     connection.setAttribute('title', hint);
     connection.setAttribute('aria-label', `${connection.textContent}. ${hint}`);
   }
@@ -103,45 +99,6 @@ function render(): void {
   }
   const reloadControl = document.getElementById('reload-control');
   if (reloadControl) reloadControl.className = restarting ? 'action reload disabled' : 'action reload';
-  const folderControl = document.getElementById('folder-control');
-  const folderButton = document.getElementById('choose-media-folder') as HTMLButtonElement | null;
-  const folderDisabled = restarting || choosingMedia;
-  const folderName = (typeof mediaFolder?.name === 'string' ? mediaFolder.name : 'Approved folder')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ').slice(0, 160);
-  const folderHint = choosingMedia ? 'Choosing a folder…'
-    : mediaError || (mediaFolder
-      ? `Folder access granted\n${folderName} · Click to choose another folder.`
-      : 'Choose a folder\nAllow a folder for import and file output. Timeline tools remain available.');
-  if (folderControl) {
-    folderControl.className = `action folder${mediaFolder ? ' granted' : ''}${folderDisabled ? ' disabled' : ''}`;
-    folderControl.setAttribute('data-access', mediaFolder ? 'granted' : 'missing');
-    folderControl.setAttribute('data-hover', String(folderHover));
-  }
-  if (folderButton) {
-    folderButton.disabled = folderDisabled;
-    folderButton.setAttribute('aria-busy', String(choosingMedia));
-    folderButton.setAttribute('aria-label', folderHint);
-  }
-  const folderLabel = document.getElementById('folder-label');
-  if (folderLabel) folderLabel.textContent = choosingMedia ? 'Choosing…' : 'Files';
-  const tooltip = document.getElementById('file-tooltip');
-  const tooltipVisible = folderHover || folderFocus;
-  if (tooltip) {
-    tooltip.style.display = tooltipVisible ? 'block' : 'none';
-    tooltip.setAttribute('aria-hidden', String(!tooltipVisible));
-  }
-  const tooltipTitle = document.getElementById('file-tooltip-title');
-  const tooltipFolder = document.getElementById('file-tooltip-folder');
-  const tooltipHelp = document.getElementById('file-tooltip-help');
-  if (tooltipTitle) tooltipTitle.textContent = choosingMedia ? 'Choosing a folder…'
-    : mediaError ? 'File access' : mediaFolder ? 'File access granted' : 'File access not granted';
-  if (tooltipFolder) {
-    tooltipFolder.textContent = folderName;
-    tooltipFolder.style.display = mediaFolder && !mediaError && !choosingMedia ? 'block' : 'none';
-  }
-  if (tooltipHelp) tooltipHelp.textContent = choosingMedia ? 'Finish or cancel the Adobe folder dialog.'
-    : mediaError || (mediaFolder ? 'Click to choose another folder.'
-      : 'Choose a folder for import and file output. Timeline tools remain available.');
   renderBridgeStatus();
   const version = document.getElementById('plugin-version');
   if (version) {
@@ -164,12 +121,6 @@ function report(_message: string, failed = false): void {
   }
   render();
 }
-function token(key: string): string | null {
-  return typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
-}
-function forget(key: string): void {
-  if (typeof localStorage !== 'undefined') localStorage.removeItem(key);
-}
 async function resolveMedia(paths: string[]): Promise<string[]> {
   if (paths.some((path) => !mediaExtension.test(path)))
     throw new BridgeError(
@@ -178,10 +129,23 @@ async function resolveMedia(paths: string[]): Promise<string[]> {
     );
   return Promise.all(paths.map((path) => resolveApiPath(path, 'read')));
 }
+async function projectFolder(): Promise<ProjectFolder> {
+  const project = await ppro.Project.getActiveProject();
+  const requested = bridge.requestProjectId;
+  if (requested && project?.guid.toString() !== requested)
+    throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The requested project is no longer active.');
+  return openProjectFolder<ProjectFolder>(fs, project?.path);
+}
 async function resolveApiPath(
   relative: string,
   mode: 'read' | 'write' | 'directory',
 ): Promise<string> {
+  return (await resolveProjectPath(relative, mode)).nativePath;
+}
+async function resolveProjectPath(
+  relative: string,
+  mode: 'read' | 'write' | 'directory',
+): Promise<{ nativePath: string; root: ProjectFolder }> {
   const rootDirectory = relative === '.' && mode === 'directory';
   if (
     !rootDirectory &&
@@ -194,32 +158,18 @@ async function resolveApiPath(
   )
     throw new BridgeError(
       'INVALID_API_ARGUMENT',
-      'Paths must be relative inside the granted folder, without traversal.',
+      'Paths must be relative inside the project folder, without traversal.',
     );
   if (!connected || !connectionEnabled)
     throw new BridgeError('WRITES_DISABLED', 'Launch Premiere MCP Bridge first.');
-  if (choosingMedia && mediaFolder)
-    throw new BridgeError('FILE_ACCESS_PENDING', 'Folder selection is open. Finish or cancel it before a new file request. This request did not access a file.');
-  if (!mediaFolder) {
-    const generation = accessGeneration;
-    await restoreMediaAccess(generation);
-    if (generation !== accessGeneration || !connected || !connectionEnabled)
-      throw new BridgeError('FILE_CHECK_ABORTED', 'File access was interrupted before authorization.');
-  }
-  if (!mediaFolder) {
-    // Reject before file access instead of waiting past an IPC deadline for a picker.
-    requestMediaAccess();
-    throw new BridgeError(
-      'MEDIA_FOLDER_REQUIRED',
-      'Approve the folder dialog, then submit a new file request. This request did not access a file.',
-    );
-  }
+  const root = await projectFolder();
   // Bind before asynchronous Entry traversal so a late result cannot join another request.
-  const authorize = bridge.fileAuthorization(mediaFolder.nativePath, relative, mode);
-  if (rootDirectory) return authorize();
+  const authorize = bridge.fileAuthorization(root.nativePath, relative, mode);
+  const granted = async () => ({ nativePath: await authorize(), root });
+  if (rootDirectory) return granted();
   const parts = relative.split('/');
-  const base = mediaFolder.nativePath.replace(/\\/g, '/').replace(/\/$/, '');
-  let folder = mediaFolder as unknown as MediaEntry;
+  const base = root.nativePath.replace(/\\/g, '/').replace(/\/$/, '');
+  let folder = root as unknown as MediaEntry;
   for (let i = 0; i < parts.length; i++) {
     const entry = (await folder.getEntries()).find((v) => v.name === parts[i]);
     const last = i === parts.length - 1;
@@ -229,15 +179,15 @@ async function resolveApiPath(
           'OUTPUT_EXISTS',
           'Output already exists; overwriting is not allowed.',
         );
-      return authorize();
+      return granted();
     }
     if (!entry)
-      throw new BridgeError('FILE_NOT_FOUND', 'The requested granted entry does not exist.');
+      throw new BridgeError('FILE_NOT_FOUND', 'The requested entry does not exist in the project folder.');
     const native = entry.nativePath.replace(/\\/g, '/');
     if (!native.startsWith(base + '/'))
       throw new BridgeError(
         'MEDIA_OUTSIDE_GRANT',
-        'The resolved entry is outside the granted folder.',
+        'The resolved entry is outside the project folder.',
       );
     if (
       (!last && !entry.isFolder) ||
@@ -245,16 +195,16 @@ async function resolveApiPath(
     )
       throw new BridgeError(
         'INVALID_API_ARGUMENT',
-        'Granted entry has the wrong file/folder type.',
+        'The entry in the project folder has the wrong file/folder type.',
       );
-    if (last) return authorize();
+    if (last) return granted();
     folder = entry;
   }
-  throw new BridgeError('INVALID_API_ARGUMENT', 'Invalid granted path.');
+  throw new BridgeError('INVALID_API_ARGUMENT', 'Invalid project path.');
 }
 async function readApiText(relative: string): Promise<string> {
-  await resolveApiPath(relative, 'read');
-  let entry = mediaFolder as unknown as MediaEntry;
+  const { root } = await resolveProjectPath(relative, 'read');
+  let entry = root as unknown as MediaEntry;
   for (const part of relative.split('/'))
     entry = (await entry.getEntries()).find((v) => v.name === part)!;
   const stats = await entry.getMetadata();
@@ -272,7 +222,6 @@ const control = new PremiereControl({
   writesEnabled: () => connected && connectionEnabled,
   projectItem: (item) => ppro.ProjectItem.cast(item),
   resolveMedia,
-  mediaGranted: () => !!mediaFolder,
 });
 const api = new PremiereApi(
   {
@@ -292,8 +241,13 @@ const bridge = new UxpBridge(
     version: host.version,
     uxpVersion: versions.uxp,
     getUpdateStatus: () => updates.diagnostics,
-    getFileAccess: (includePath) => describeFileAccess(mediaFolder, includePath),
-    forgetFileAccess: forgetMediaAccess,
+    getFileAccess: async (includePath) => {
+      try {
+        return describeFileAccess(await projectFolder(), includePath);
+      } catch (error) {
+        return describeFileAccess(undefined, false, error);
+      }
+    },
     clipConstants: {
       clipType: ppro.Constants.TrackItemType.CLIP,
       displayFormats: ppro.Constants.VideoDisplayFormatType,
@@ -321,99 +275,31 @@ async function reloadBridge(): Promise<void> {
   await startBridge('Reloading…');
 }
 async function startBridge(activity: string): Promise<void> {
-  const generation = ++accessGeneration;
+  const generation = ++connectionGeneration;
   connectionEnabled = true;
   connected = false;
   auto.stop();
   restarting = true;
   activityText = activity;
   connectionError = '';
-  mediaError = '';
   render();
   try {
-    await restoreMediaAccess(generation);
-    if (generation !== accessGeneration || !connectionEnabled) return;
     await auto.start();
   } finally {
-    if (generation === accessGeneration) {
+    if (generation === connectionGeneration) {
       restarting = false;
       render();
     }
   }
 }
 function disconnect(): void {
-  accessGeneration++;
+  connectionGeneration++;
   auto.stop();
   connectionEnabled = false;
   connected = false;
   restarting = false;
-  // Stop suspends transport; the existing user-approved folder/token survives.
   connectionError = '';
-  mediaError = '';
   render();
-}
-function forgetMediaAccess(): void {
-  // Invalidate late picker/restoration results before clearing the remembered grant.
-  accessGeneration++;
-  forget(MEDIA_TOKEN);
-  mediaFolder = undefined;
-  mediaError = '';
-  render();
-}
-function requestMediaAccess(explicit = false): void {
-  if (mediaRequest) return;
-  if (explicit && bridge.requestActive) {
-    mediaError = 'The agent is busy. Choose a folder after its current command finishes.';
-    render();
-    return;
-  }
-  choosingMedia = true;
-  mediaError = '';
-  render();
-  mediaRequest = chooseMedia().finally(() => {
-    mediaRequest = undefined;
-    choosingMedia = false;
-    render();
-  });
-}
-async function chooseMedia(): Promise<void> {
-  const generation = accessGeneration;
-  try {
-    const folder = await fs.getFolder({ initialDomain: storage.domains?.userDocuments });
-    if (generation !== accessGeneration) return;
-    if (folder) {
-      if (!folder.isFolder) throw new BridgeError('INVALID_FILE_GRANT', 'Expected a folder.');
-      if (typeof localStorage !== 'undefined') {
-        const saved = await fs.createPersistentToken(folder);
-        if (generation !== accessGeneration) return;
-        localStorage.setItem(MEDIA_TOKEN, saved);
-      }
-      mediaFolder = folder;
-      mediaError = '';
-      render();
-    } // Cancellation keeps the previous folder/token and normal bridge status.
-  } catch {
-    if (generation !== accessGeneration) return;
-    mediaError = 'Folder selection failed. Click the folder button to try again.';
-    render();
-  }
-}
-async function restoreMediaAccess(generation: number): Promise<void> {
-  const savedMedia = token(MEDIA_TOKEN);
-  if (savedMedia) {
-    try {
-      const folder = await fs.getEntryForPersistentToken(savedMedia);
-      if (generation !== accessGeneration || token(MEDIA_TOKEN) !== savedMedia) return;
-      if (!folder?.isFolder)
-        throw new BridgeError('INVALID_FILE_GRANT', 'The remembered entry is not a folder.');
-      mediaFolder = folder;
-    } catch {
-      if (generation !== accessGeneration || token(MEDIA_TOKEN) !== savedMedia) return;
-      // A disconnected volume or temporary restore failure must not erase consent.
-      // Only a real file request may ask the user again; diagnostics never prompt.
-      mediaFolder = undefined;
-    }
-  }
 }
 function wire(): void {
   if (wired) {
@@ -427,16 +313,6 @@ function wire(): void {
     else void connect();
   });
   wireAction('reload-bridge', 'reload-control', () => void reloadBridge(), () => !restarting);
-  wireAction('choose-media-folder', 'folder-control', () => requestMediaAccess(true), () => !restarting && !choosingMedia);
-  const folderControl = document.getElementById('folder-control');
-  const folderButton = document.getElementById('choose-media-folder');
-  folderControl?.addEventListener('mouseenter', () => { folderHover = true; render(); });
-  folderControl?.addEventListener('mouseleave', () => { folderHover = false; render(); });
-  folderButton?.addEventListener('focus', () => { folderFocus = true; render(); });
-  folderButton?.addEventListener('blur', () => { folderFocus = false; render(); });
-  folderButton?.addEventListener('keydown', event => {
-    if (event.key === 'Escape') { folderHover = false; folderFocus = false; render(); }
-  });
   const bridgeStatus = document.getElementById('chat-bridge-status');
   const enableBridgeTooltip = () => bridgeStatus?.setAttribute('data-dismissed', 'false');
   bridgeStatus?.addEventListener('mouseenter', enableBridgeTooltip);
@@ -526,7 +402,7 @@ entrypoints.setup({
       feedbackCleanup.forEach(cleanup => cleanup());
       updates.stop();
       projectChat.stop();
-      accessGeneration++;
+      connectionGeneration++;
       connectionEnabled = false;
       connected = false;
       api.dispose();

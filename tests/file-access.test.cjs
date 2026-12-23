@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { describeFileAccess, createDispatcher } = require('../build/lib/runtime.cjs');
 
-test('file-access inspection omits paths by default and never enumerates or exposes saved tokens', () => {
+test('file-access inspection omits paths by default and never enumerates the folder', () => {
   let pathReads = 0;
   const folder = { name: 'Fixture folder', token: 'never-return-token',
     get nativePath() { pathReads++; return '/test/fixture-root'; },
@@ -18,6 +18,9 @@ test('file-access inspection omits paths by default and never enumerates or expo
   assert.equal(JSON.stringify(detailed).includes('never-return-token'), false);
   assert.equal(describeFileAccess(undefined, true).granted, false);
   assert.equal(describeFileAccess(undefined, true).pathIncluded, false);
+  const hidden = describeFileAccess(undefined, true, new Error('/private/host/detail'));
+  assert.equal(JSON.stringify(hidden).includes('/private/host'), false);
+  assert.match(hidden.reason, /saved Premiere project/);
 });
 
 test('MCP and UXP both validate read-only file diagnostics without reading a project or opening a picker', async (t) => {
@@ -51,7 +54,7 @@ test('MCP and UXP both validate read-only file diagnostics without reading a pro
   assert.equal((await dispatch({ command: 'get_file_access', args: {} })).granted, false);
 });
 
-test('MCP file discovery and diagnostics distinguish a reusable approval from nonexistent panel settings', async (t) => {
+test('MCP file discovery and diagnostics describe the project folder and flag an older plugin', async (t) => {
   const { Client, InMemoryTransport } = await import('@modelcontextprotocol/client');
   const { createServer } = await import('../mcp/server.mjs');
   let granted = true, legacy = false;
@@ -59,9 +62,9 @@ test('MCP file discovery and diagnostics distinguish a reusable approval from no
   const server = createServer({ async call(command, args) {
     calls.push(command);
     assert.equal(command, 'get_file_access', 'No project lookup or file operation is implicit');
-    const data = describeFileAccess(granted ? { name: 'Approved fixture', nativePath: '/private/fixture' } : undefined,
+    const data = describeFileAccess(granted ? { name: 'Project fixture', nativePath: '/private/fixture' } : undefined,
       args.includePath === true);
-    if (legacy) delete data.folderButtonAvailable;
+    if (legacy) delete data.source;
     return data;
   } }, { readOnly: false });
   const client = new Client({ name: 'file-guidance-test', version: '1' });
@@ -71,25 +74,20 @@ test('MCP file discovery and diagnostics distinguish a reusable approval from no
   const { tools } = await client.listTools();
   assert.equal(calls.length, 0, 'Tool discovery must not prompt or contact the host');
   const media = tools.find(tool => tool.name === 'premiere_import_media');
-  assert.doesNotMatch(media.inputSchema.properties.paths.description, /granted in the plugin panel/);
+  assert.match(media.inputSchema.properties.paths.description, /open project folder/);
+  assert.equal(tools.some(tool => tool.name === 'premiere_forget_file_access'), false);
   const read = async () => JSON.parse((await client.callTool({
     name: 'premiere_get_file_access', arguments: {},
   })).content[0].text);
   const existing = await read();
   assert.equal(existing.granted, true);
-  assert.equal(existing.approvalRequiredOnFileRequest, false);
-  assert.equal(existing.guidance.panelFolderSettingAvailable, false);
-  assert.equal(existing.guidance.panelFolderButtonAvailable, true);
-  assert.equal(existing.guidance.pathBase, 'approved-folder');
-  assert.match(existing.guidance.nextAction, /Reuse this grant/);
+  assert.equal(existing.guidance.pathBase, 'project-folder');
+  assert.match(existing.guidance.nextAction, /relative to this folder/);
   assert.equal(JSON.stringify(existing).includes('/private/fixture'), false);
   granted = false;
   const missing = await read();
-  assert.equal(missing.approvalRequiredOnFileRequest, true);
-  assert.match(missing.guidance.nextAction, /actual authorized file operation/);
+  assert.match(missing.guidance.nextAction, /open a project saved in its own folder/);
   legacy = true;
-  const older = await read();
-  assert.equal(older.guidance.panelFolderButtonAvailable, false);
-  assert.match(older.guidance.nextAction, /older runtime/);
+  assert.match((await read()).guidance.nextAction, /older than this server/);
   assert.deepEqual(calls, ['get_file_access', 'get_file_access', 'get_file_access']);
 });

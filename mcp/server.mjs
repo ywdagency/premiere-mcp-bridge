@@ -11,7 +11,7 @@ import protocol from '../build/lib/bridge-protocol.cjs';
 
 const isReferenceId = value => typeof value === 'string' && /^(manual|workflow|tool):/.test(value);
 
-const FILE_ACCESS_INSTRUCTIONS = 'Since 0.3.10, Stop/Launch/Reload and normal same-ID updates/restarts preserve folder approval. Use premiere_forget_file_access only after an explicit human revocation request, with confirm=true, active project ID and operation UUID. Since 0.4.0 the panel has a red/green folder button for explicit approval or replacement; earlier runtimes do not. There is no editable path setting. Connection, timeline inspection, sequence backups and ordinary clip edits need no external-folder grant. For a deliberate import/file/output task, first call premiere_get_file_access; if granted=true, reuse that grant and request includePath=true only when mapping private paths is necessary. Never ask the human to recall or configure a saved path. When a default destination is needed, read premiere_get_project with includePath=true and prefer the saved .prproj parent only if it is inside the approved folder; convert to a path relative to that grant. The project path is not permission, media need not live beside the project, and an unsaved project has no reliable project-folder default. If no grant exists for a deliberate file task, the human may click the folder button when available, or the actual file request opens Adobe native approval. Never require a folder for connection, timeline reads or ordinary clip edits. Do not trigger a picker during setup or diagnostics, ask for a saved grant again, silently switch an existing grant, grant full-disk access or bypass Entry/Node checks.';
+const FILE_ACCESS_INSTRUCTIONS = 'File access follows the open Premiere project: the root is the folder holding the saved .prproj, or its parent when that folder is named project-files. There is no folder picker, saved grant or folder setting, and it changes with the active project. All file tool paths are relative to that root. For a file task, call premiere_get_file_access; request includePath=true only when mapping private paths is necessary. granted=false states why, typically an unsaved project or a project saved directly in a shared location: ask the human to save it in its own project folder. Files outside the root are not reachable; ask the human to copy them into the project folder instead of looking for another route. Never bypass the Entry/Node checks.';
 
 function inputSchema(fields) {
   const shape = {};
@@ -97,8 +97,7 @@ export function registerBridgeCommands(server, bridge, {
     register(
       `premiere_${spec.command}`,
       {
-        description: spec.description + (spec.command === 'get_file_access'
-          ? ' Reuse granted=true without another selection. Since plugin 0.4.0 a human can explicitly approve or change a folder with its red/green folder button; actual file requests can also open native approval. Never require this for connection or timeline work.' : ''),
+        description: spec.description,
         inputSchema: inputSchema(spec.fields),
         annotations: {
           readOnlyHint: spec.readOnly,
@@ -120,14 +119,12 @@ export function registerBridgeCommands(server, bridge, {
           const raw = await scopedBridge.call(spec.command, args, extra.mcpReq.signal);
           const result = spec.command === 'get_sequence_clips' ? formatClipPage(raw)
             : spec.command === 'get_file_access' ? { ...raw, guidance: {
-              panelFolderSettingAvailable: false,
-              panelFolderButtonAvailable: raw.folderButtonAvailable === true,
-              pathBase: 'approved-folder',
-              nextAction: raw.granted
-                ? 'Reuse this grant without another folder selection. If mapping is needed, request includePath=true. Prefer the saved project parent only when it is inside this grant; all tool paths remain relative to the grant.'
-                : raw.folderButtonAvailable === true
-                  ? 'No approval exists. For an actual authorized file operation, the human can click the red folder button in Premiere MCP Bridge, or let that file request open Adobe native approval. Connection and timeline tools need no folder. Project location alone does not grant access.'
-                  : 'No approval exists. Only an actual authorized file operation opens Adobe native folder approval in this older runtime; it has no folder button. Project location alone does not grant access.',
+              pathBase: 'project-folder',
+              nextAction: raw.source !== 'active-project'
+                ? 'The running plugin is older than this server and still uses a picked folder. Update the plugin to the matching version.'
+                : raw.granted
+                  ? 'Use paths relative to this folder. If mapping is needed, request includePath=true.'
+                  : 'No project folder is available. Ask the human to open a project saved in its own folder. Connection and timeline tools still work.',
             } } : raw;
           return {
             content: [{ type: 'text', text: JSON.stringify(result) }],
@@ -141,7 +138,7 @@ export function registerBridgeCommands(server, bridge, {
               code: error.code ?? 'BRIDGE_ERROR',
               message: error.code
                 ? error.message
-                : 'The local bridge failed. Check Premiere and its granted folder.',
+                : 'The local bridge failed. Check Premiere and the open project folder.',
               ...(error.diagnostics ? { diagnostics: error.diagnostics } : {}),
             },
           };

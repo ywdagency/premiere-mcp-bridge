@@ -204,19 +204,22 @@ async function bundledPanel(t, options = {}) {
     addEventListener(name, listener) { const old = this.listeners[name]; this.listeners[name] = old ? event => { old(event); listener(event); } : listener; },
   }]));
   const document = { getElementById: (id) => elements.get(id) ?? null };
-  const saved = options.saved ?? new Map(options.savedMedia ? [['premiere-mcp-media-folder', 'saved-media']] : []);
+  const saved = options.saved ?? new Map();
   const localStorage = { getItem: (key) => saved.get(key) ?? null,
     setItem: (key, value) => saved.set(key, value), removeItem: (key) => saved.delete(key) };
   let entrypoints;
-  let pickerCalls = 0;
   const dataDirectory = join(directory, 'PluginData');
   await fs.mkdir(dataDirectory);
   const dataFolder = folderAdapter(dataDirectory);
-  const mediaFolder = { ...folderAdapter(directory), name: 'Private fixture folder', nativePath: directory, isFolder: true };
+  // The open project lives in the fixture directory; the plugin opens it without a picker.
+  project.path = join(directory, 'Fixture.prproj');
+  const projectFolder = { ...folderAdapter(directory), name: 'Private fixture folder', nativePath: directory, isFolder: true };
   const storage = { getDataFolder: async () => dataFolder,
-    getFolder: async () => { pickerCalls++; return mediaFolder; },
-    createPersistentToken: async () => 'saved-media',
-    getEntryForPersistentToken: async () => mediaFolder,
+    getFolder: async () => assert.fail('The panel never opens a folder picker'),
+    getEntryWithUrl: async (url) => {
+      if (url !== 'file:' + directory) throw new Error('No such entry');
+      return projectFolder;
+    },
     ...options.storage };
   const readEntries = dataFolder.getEntries;
   dataFolder.getEntries = async () => [...await readEntries(), { ...folderAdapter(directory), name: 'mcp-bridge', isFolder: true, isFile: false }];
@@ -242,8 +245,7 @@ async function bundledPanel(t, options = {}) {
   });
   t.after(() => entrypoints.plugin.destroy());
   entrypoints.panels.premiereAutoEditorPanel.create();
-  return { bridge, FileBridge, directory, elements, entrypoints, storage, saved, mediaFolder, project,
-    pickerCalls: () => pickerCalls };
+  return { bridge, FileBridge, directory, elements, entrypoints, storage, saved, projectFolder, project };
 }
 
 test('bundled version checks once and opens repository or release only on click/Enter', async t => {
@@ -273,7 +275,7 @@ test('bundled version checks once and opens repository or release only on click/
     assert.equal(capabilities.updateStatus.source, 'network');
     assert.equal(capabilities.updateStatus.requestsStarted, 1);
     assert.equal(capabilities.updateStatus.nextAttemptAtMs - capabilities.updateStatus.lastAttemptAtMs, 86400000);
-    assert.equal(checks, 1); assert.equal(opened.length, 0); assert.equal(panel.pickerCalls(), 0);
+    assert.equal(checks, 1); assert.equal(opened.length, 0);
     assert.ok(panel.saved.has(UPDATE_CACHE_KEY));
     let prevented = 0;
     version.listeners.click({ preventDefault() { prevented++; } });
@@ -296,9 +298,9 @@ test('bundled version checks once and opens repository or release only on click/
 });
 
 test('all panel controls expose hover, press, focus and bounded click feedback without acting on hover', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
+  const p = await bundledPanel(t);
   await p.bridge.call('get_capabilities');
-  for (const [controlId, buttonId] of [['connection-control','toggle-connection'], ['reload-control','reload-bridge'], ['folder-control','choose-media-folder'], ['plugin-version','plugin-version']]) {
+  for (const [controlId, buttonId] of [['connection-control','toggle-connection'], ['reload-control','reload-bridge'], ['plugin-version','plugin-version']]) {
     const c = p.elements.get(controlId), b = p.elements.get(buttonId);
     c.listeners.mouseenter(); assert.equal(c.attributes['data-hover'], 'true');
     c.listeners.mousedown({ button: 2 }); assert.notEqual(c.attributes['data-pressed'], 'true');
@@ -310,7 +312,6 @@ test('all panel controls expose hover, press, focus and bounded click feedback w
     b.listeners.keyup(); assert.equal(c.attributes['data-pressed'], 'false');
     b.listeners.blur(); assert.equal(c.attributes['data-focus'], 'false');
   }
-  assert.equal(p.pickerCalls(), 0);
   assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   p.elements.get('toggle-connection').listeners.click();
   const c = p.elements.get('connection-control');
@@ -320,29 +321,20 @@ test('all panel controls expose hover, press, focus and bounded click feedback w
 });
 
 test('busy panel actions report progress and reject duplicate clicks', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
+  const p = await bundledPanel(t);
   await p.bridge.call('get_capabilities');
   let restore, calls = 0;
-  const original = p.storage.getEntryForPersistentToken;
-  p.storage.getEntryForPersistentToken = () => { calls++; return new Promise(resolve => { restore = resolve; }); };
+  const original = p.storage.getDataFolder;
+  p.storage.getDataFolder = () => { calls++; return new Promise(resolve => { restore = resolve; }); };
   const reload = p.elements.get('reload-bridge'), status = p.elements.get('chat-bridge-status-label');
   reload.listeners.click();
   assert.equal(status.textContent, 'Reloading…'); assert.equal(reload.disabled, true);
   assert.equal(reload.attributes['aria-busy'], 'true');
-  reload.listeners.click(); assert.equal(calls, 1);
-  restore(p.mediaFolder); await p.bridge.call('get_capabilities');
+  await delay(0);
+  reload.listeners.click(); await delay(0); assert.equal(calls, 1);
+  restore(await original()); await p.bridge.call('get_capabilities');
   assert.equal(status.textContent, 'Bridge connected'); assert.equal(reload.disabled, false);
-  p.storage.getEntryForPersistentToken = original;
-  let choose;
-  p.storage.getFolder = () => { calls++; return new Promise(resolve => { choose = resolve; }); };
-  const folder = p.elements.get('choose-media-folder');
-  folder.listeners.click();
-  assert.equal(p.elements.get('folder-label').textContent, 'Choosing…');
-  assert.equal(folder.attributes['aria-busy'], 'true');
-  folder.listeners.click(); assert.equal(calls, 2);
-  choose(null); await delay(0);
-  assert.equal(p.elements.get('folder-label').textContent, 'Files');
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
+  p.storage.getDataFolder = original;
 });
 
 test('version link reports browser-opening progress and failure, then permits an explicit retry', async t => {
@@ -373,172 +365,28 @@ test('declining a browser launch leaves connection and update state unchanged', 
   assert.equal(panel.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
 });
 
-test('bundled plugin reports absent and restored file access without opening a picker', async (t) => {
-  const fresh = await bundledPanel(t);
-  const none = await fresh.bridge.call('get_file_access', { includePath: true });
-  assert.equal(none.granted, false);
-  assert.equal(none.pathIncluded, false);
-  assert.equal(fresh.pickerCalls(), 0);
-  assert.equal(fresh.saved.size, 0);
-  const restored = await bundledPanel(t, { savedMedia: true });
-  const summary = await restored.bridge.call('get_file_access');
+test('bundled plugin reports the open project folder without a picker or saved grant', async (t) => {
+  const p = await bundledPanel(t, { saved: new Map([['premiere-mcp-media-folder', 'stale-token']]) });
+  const summary = await p.bridge.call('get_file_access');
   assert.equal(summary.granted, true);
+  assert.equal(summary.source, 'active-project');
   assert.equal('nativePath' in summary.folder, false);
-  const detail = await restored.bridge.call('get_file_access', { includePath: true });
-  assert.equal(detail.folder.nativePath, restored.directory);
-  assert.equal(restored.pickerCalls(), 0);
-  assert.equal(restored.saved.size, 1);
+  const detail = await p.bridge.call('get_file_access', { includePath: true });
+  assert.equal(detail.folder.nativePath, p.directory);
+  assert.equal((await p.bridge.call('get_capabilities')).fileRoot, 'active-project');
+  assert.equal(p.saved.has('premiere-mcp-media-folder'), false, 'The retired picker token is removed');
+  p.project.path = '';
+  const unsaved = await p.bridge.call('get_file_access', { includePath: true });
+  assert.equal(unsaved.granted, false);
+  assert.match(unsaved.reason, /saved Premiere project/);
+  assert.equal('folder' in unsaved, false);
 });
 
-test('folder button grants explicitly once, updates its status and keeps the bridge running', async t => {
-  const p = await bundledPanel(t);
-  await p.bridge.call('get_capabilities');
-  const control = p.elements.get('folder-control'), button = p.elements.get('choose-media-folder');
-  assert.equal(control.attributes['data-access'], 'missing');
-  assert.match(button.attributes['aria-label'], /Timeline tools remain available/);
-  assert.equal(p.pickerCalls(), 0);
-  button.listeners.click(); button.listeners.click();
-  await delay(0);
-  assert.equal(p.pickerCalls(), 1, 'Repeated activation cannot open a second picker');
-  assert.equal(control.attributes['data-access'], 'granted');
-  assert.match(control.className, /granted/);
-  assert.match(button.attributes['aria-label'], /Private fixture folder/);
-  assert.equal(button.disabled, false);
-  assert.equal(p.saved.get('premiere-mcp-media-folder'), 'saved-media');
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-  assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  assert.equal((await p.bridge.call('get_file_access')).folderButtonAvailable, true);
-});
-
-test('Files tooltip follows hover/focus, reports the current grant and dismisses with Escape', async t => {
-  const p = await bundledPanel(t);
-  await p.bridge.call('get_capabilities');
-  const control = p.elements.get('folder-control'), button = p.elements.get('choose-media-folder');
-  const tooltip = p.elements.get('file-tooltip'), title = p.elements.get('file-tooltip-title');
-  assert.equal(tooltip.style.display, 'none');
-  assert.equal(title.textContent, 'File access not granted');
-  control.listeners.mouseenter();
-  assert.equal(control.attributes['data-hover'], 'true');
-  assert.equal(tooltip.style.display, 'block');
-  assert.match(p.elements.get('file-tooltip-help').textContent, /import and file output/);
-  assert.equal(p.pickerCalls(), 0, 'Hover is not approval');
-  button.listeners.focus(); control.listeners.mouseleave();
-  assert.equal(tooltip.style.display, 'block', 'Keyboard focus keeps help visible');
-  button.listeners.keydown({ key: 'Escape' });
-  assert.equal(tooltip.style.display, 'none');
-  p.mediaFolder.name = '<img onerror=untrusted>\n' + 'x'.repeat(300);
-  button.listeners.click(); await delay(0);
-  button.listeners.focus();
-  assert.equal(title.textContent, 'File access granted');
-  const name = p.elements.get('file-tooltip-folder');
-  assert.equal(name.style.display, 'block');
-  assert.ok(name.textContent.length <= 160);
-  assert.doesNotMatch(name.textContent, /\n/);
-  assert.match(name.textContent, /^<img onerror=untrusted>/);
-  assert.equal(tooltip.attributes['aria-hidden'], 'false');
-  button.listeners.blur();
-  assert.equal(tooltip.style.display, 'none');
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-});
-
-test('cancelling or failing a replacement keeps the old grant/token and does not hide Running', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
-  await p.bridge.call('get_capabilities');
-  const button = p.elements.get('choose-media-folder');
-  for (const failure of ['cancel', 'picker', 'token', 'not-folder']) {
-    p.storage.getFolder = async () => failure === 'cancel' ? null
-      : failure === 'picker' ? Promise.reject(new Error('Private picker details'))
-      : failure === 'not-folder' ? { ...p.mediaFolder, isFolder: false } : p.mediaFolder;
-    p.storage.createPersistentToken = async () => { throw new Error('Private token details'); };
-    button.listeners.click(); await delay(0);
-    assert.equal((await p.bridge.call('get_file_access')).granted, true);
-    assert.equal(p.saved.get('premiere-mcp-media-folder'), 'saved-media');
-    assert.equal(p.elements.get('folder-control').attributes['data-access'], 'granted');
-    assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-    assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-    assert.equal(button.disabled, false);
-    assert.doesNotMatch(button.attributes['aria-label'], /Private (picker|token) details/);
-  }
-});
-
-test('explicit replacement persists the chosen root and its files still pass Entry and Node checks', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
-  await p.bridge.call('get_capabilities');
-  const root = join(p.directory, 'chosen-folder');
-  await fs.mkdir(root); await fs.writeFile(join(root, 'fixture.txt'), 'New approved folder');
-  const chosen = { ...folderAdapter(root), name: 'Chosen fixture', nativePath: root, isFolder: true };
-  const list = chosen.getEntries;
-  chosen.getEntries = async () => (await list()).map(entry => ({ ...entry,
-    nativePath: join(root, entry.name), getMetadata: async () => ({ size: 19 }),
-  }));
-  p.storage.getFolder = async () => chosen;
-  p.storage.createPersistentToken = async folder => { assert.equal(folder, chosen); return 'chosen-token'; };
-  p.elements.get('choose-media-folder').listeners.click(); await delay(0);
-  assert.equal(p.saved.get('premiere-mcp-media-folder'), 'chosen-token');
-  assert.equal((await p.bridge.call('get_file_access', { includePath: true })).folder.nativePath, root);
-  assert.equal((await p.bridge.call('api_load_text', { path: 'fixture.txt' })).characters, 19);
-  p.entrypoints.plugin.destroy();
-  const next = await bundledPanel(t, { saved: p.saved, storage: {
-    getEntryForPersistentToken: async saved => { assert.equal(saved, 'chosen-token'); return chosen; },
-  } });
-  assert.equal((await next.bridge.call('get_file_access', { includePath: true })).folder.nativePath, root);
-  assert.equal(next.elements.get('folder-control').attributes['data-access'], 'granted');
-  assert.equal(next.pickerCalls(), 0);
-});
-
-test('an open replacement picker blocks new file work without dropping the previous grant', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
-  await p.bridge.call('get_capabilities');
-  let finish;
-  p.storage.getFolder = () => new Promise(resolve => { finish = resolve; });
-  p.elements.get('choose-media-folder').listeners.click();
-  assert.equal(p.elements.get('choose-media-folder').disabled, true);
-  await assert.rejects(p.bridge.call('api_load_text', { path: 'fixture.txt' }), { code: 'FILE_ACCESS_PENDING' });
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-  finish(null); await delay(0);
-  assert.equal(p.elements.get('choose-media-folder').disabled, false);
-  assert.equal(p.saved.get('premiere-mcp-media-folder'), 'saved-media');
-});
-
-test('folder selection cannot begin during an active host command', async t => {
-  const p = await bundledPanel(t);
-  await p.bridge.call('get_capabilities');
-  let entered, finish;
-  const started = new Promise(resolve => { entered = resolve; });
-  let first = true;
-  p.project.getActiveSequence = () => {
-    if (!first) return Promise.resolve(null);
-    first = false; entered(); return new Promise(resolve => { finish = resolve; });
-  };
-  const reading = p.bridge.call('get_active_sequence'); await started;
-  p.elements.get('choose-media-folder').listeners.click();
-  assert.equal(p.pickerCalls(), 0);
-  assert.match(p.elements.get('choose-media-folder').attributes['aria-label'], /agent is busy/);
-  finish(null); await reading;
-  p.elements.get('choose-media-folder').listeners.click(); await delay(0);
-  assert.equal(p.pickerCalls(), 1);
-});
-
-test('explicit forgetting invalidates a late button selection instead of silently regranting access', async t => {
-  const p = await bundledPanel(t, { savedMedia: true });
-  await p.bridge.call('get_capabilities');
-  let entered, finish;
-  const started = new Promise(resolve => { entered = resolve; });
-  p.storage.createPersistentToken = () => { entered(); return new Promise(resolve => { finish = resolve; }); };
-  p.elements.get('choose-media-folder').listeners.click(); await started;
-  await p.bridge.call('forget_file_access', { projectId: 'project-fixture', operationId: randomUUID(), confirm: true });
-  finish('late-button-token'); await delay(0);
-  assert.equal((await p.bridge.call('get_file_access')).granted, false);
-  assert.equal(p.saved.size, 0);
-  assert.equal(p.elements.get('folder-control').attributes['data-access'], 'missing');
-});
-
-test('Stop blocks transport while preserving the folder approval and Launch reuses it without a picker', async (t) => {
-  const { bridge, FileBridge, directory, elements, entrypoints, saved, pickerCalls } = await bundledPanel(t);
+test('Stop blocks transport and Launch resumes with the same project folder', async (t) => {
+  const { bridge, FileBridge, directory, elements, entrypoints, saved } = await bundledPanel(t);
   assert.equal((await bridge.call('get_capabilities')).writesEnabled, true);
-  assert.equal(pickerCalls(), 0, 'Launching must not ask for file access');
   for (const id of ['bridge-menu', 'bridge-settings', 'chat-bridge-status', 'project-chat', 'chat-input',
-    'toggle-connection', 'reload-bridge', 'choose-media-folder', 'chat-bridge-status-label', 'plugin-version'])
+    'toggle-connection', 'reload-bridge', 'chat-bridge-status-label', 'plugin-version'])
     assert.ok(elements.has(id), id);
   const manifest = JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8'));
   assert.equal(manifest.entrypoints.filter(entry => entry.type === 'panel').length, 1);
@@ -546,205 +394,96 @@ test('Stop blocks transport while preserving the folder approval and Launch reus
   assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
   assert.equal(elements.get('plugin-version').textContent, 'v' + JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8')).version);
   assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal((await bridge.call('get_capabilities')).mediaFolderGranted, true);
-  assert.equal(saved.size, 1);
   elements.get('toggle-connection').listeners.click();
   assert.equal(elements.get('toggle-connection').textContent, 'Launch');
   assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
   await assert.rejects(new FileBridge(directory, { timeoutMs: 60, pollMs: 5 }).call('get_project'), { code: 'BRIDGE_TIMEOUT' });
-  assert.equal(saved.size, 1);
   elements.get('toggle-connection').listeners.click();
   const capabilities = await bridge.call('get_capabilities');
   assert.equal(capabilities.writesEnabled, true);
-  assert.equal(capabilities.mediaFolderGranted, true);
-  assert.equal(pickerCalls(), 1, 'Stop/Launch must not ask for an already approved folder');
+  assert.equal((await bridge.call('get_file_access')).granted, true);
+  assert.equal(saved.has('premiere-mcp-media-folder'), false);
 });
 
-test('a new plugin runtime and version restore the same saved approval without opening a picker', async (t) => {
-  // Optional immutable previous-release bundle for the separate local upgrade check.
-  const previous = process.env.PREMIERE_TEST_PREVIOUS_BUNDLE;
-  const first = await bundledPanel(t, { bundle: previous ? await fs.readFile(previous, 'utf8') : undefined });
-  const originalVersion = (await first.bridge.call('get_capabilities')).bridgeVersion;
-  await fs.writeFile(join(first.directory, 'upgrade.txt'), 'Retained folder content');
-  const entries = first.mediaFolder.getEntries;
-  first.mediaFolder.getEntries = async () => (await entries()).map(entry => ({ ...entry,
-    nativePath: join(first.directory, entry.name),
-    getMetadata: async () => ({ size: (await fs.stat(join(first.directory, entry.name))).size }),
-  }));
-  await assert.rejects(first.bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(first.saved.get('premiere-mcp-media-folder'), 'saved-media');
-  first.entrypoints.plugin.destroy();
-  const retained = { saved: first.saved, storage: { getEntryForPersistentToken: async () => first.mediaFolder } };
-  const restarted = await bundledPanel(t, retained);
-  assert.equal((await restarted.bridge.call('get_file_access')).granted, true);
-  assert.equal((await restarted.bridge.call('get_file_access', { includePath: true })).folder.nativePath, first.directory);
-  if (previous) assert.notEqual((await restarted.bridge.call('get_capabilities')).bridgeVersion, originalVersion);
-  assert.equal(restarted.pickerCalls(), 0);
-  restarted.entrypoints.plugin.destroy();
-  const upgraded = await bundledPanel(t, retained);
-  assert.equal((await upgraded.bridge.call('get_capabilities')).mediaFolderGranted, true);
-  assert.equal((await upgraded.bridge.call('api_load_text', { path: 'upgrade.txt' })).characters,
-    'Retained folder content'.length, 'Restored approval must still pass Entry and Node file checks');
-  assert.equal(upgraded.pickerCalls(), 0);
-  assert.equal(upgraded.saved.size, 1);
-});
-
-test('Stop or explicit forgetting during persistent-token creation cannot commit a late picker result', async (t) => {
-  for (const action of ['stop', 'forget']) {
-    await t.test(action, async t => {
-      const p = await bundledPanel(t);
-      await p.bridge.call('get_capabilities');
-      let finish, entered;
-      const started = new Promise(r => { entered = r; });
-      p.storage.createPersistentToken = () => { entered(); return new Promise(r => { finish = r; }); };
-      await assert.rejects(p.bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-      await started;
-      if (action === 'stop') p.entrypoints.commands.disconnectReadOnlyMcp();
-      else await p.bridge.call('forget_file_access', { projectId: 'project-fixture', operationId: randomUUID(), confirm: true });
-      finish('late-token'); await delay(0);
-      await p.entrypoints.commands.connectReadOnlyMcp();
-      assert.equal((await p.bridge.call('get_file_access')).granted, false);
-      assert.equal(p.saved.size, 0);
-    });
-  }
-});
-
-test('an unavailable remembered token asks again only for an explicit file request', async (t) => {
-  const p = await bundledPanel(t, { savedMedia: true, storage: {
-    getEntryForPersistentToken: async () => { throw new Error('Invalid token'); },
-  } });
-  assert.equal((await p.bridge.call('get_file_access')).granted, false);
-  assert.equal(p.pickerCalls(), 0);
-  await assert.rejects(p.bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(p.pickerCalls(), 1);
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-});
-
-test('forget_file_access requires explicit confirmation/current project and journals revocation separately from Stop', async (t) => {
-  const p = await bundledPanel(t, { savedMedia: true });
-  const args = { projectId: 'project-fixture', operationId: randomUUID(), confirm: true };
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-  await assert.rejects(p.bridge.call('forget_file_access', { ...args, confirm: false }), { code: 'EXPLICIT_AUTHORIZATION_REQUIRED' });
-  await assert.rejects(p.bridge.call('forget_file_access', { ...args, operationId: randomUUID(), projectId: 'stale' }), { code: 'ACTIVE_CONTEXT_CHANGED' });
-  assert.equal(p.saved.size, 1);
-  const revoke = { ...args, operationId: randomUUID() };
-  assert.equal((await p.bridge.call('forget_file_access', revoke)).fileAccessForgotten, true);
-  assert.equal((await p.bridge.call('get_file_access')).granted, false);
-  assert.equal(p.saved.size, 0);
-  assert.equal(p.pickerCalls(), 0, 'Explicit forgetting must not itself prompt');
-  await assert.rejects(p.bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-  assert.equal((await p.bridge.call('forget_file_access', revoke)).operationReplayed, true);
-  assert.equal((await p.bridge.call('get_file_access')).granted, true, 'Recovery of an old revoke cannot delete a later approval');
-});
-
-test('restoration failure keeps the token and prompts only on an actual file request', async (t) => {
-  const p = await bundledPanel(t, { savedMedia: true, storage: {
-    getEntryForPersistentToken: async () => { throw new Error('Volume temporarily unavailable'); },
-  } });
-  assert.equal((await p.bridge.call('get_file_access')).granted, false);
-  assert.equal(p.saved.size, 1, 'A transient error must not erase remembered consent');
-  assert.equal(p.pickerCalls(), 0);
-  p.storage.getEntryForPersistentToken = async () => p.mediaFolder;
-  await p.entrypoints.commands.reloadBridge();
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-  assert.equal(p.pickerCalls(), 0);
-});
-
-test('Stop during token restoration cannot revive transport; the next Launch can restore again', async (t) => {
-  let resolve;
-  const p = await bundledPanel(t, { savedMedia: true, storage: {
-    getEntryForPersistentToken: () => new Promise(r => { resolve = r; }),
-  } });
-  p.entrypoints.commands.disconnectReadOnlyMcp();
-  resolve(p.mediaFolder);
-  await delay(0);
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
-  assert.equal(p.saved.size, 1);
-  p.storage.getEntryForPersistentToken = async () => p.mediaFolder;
-  await p.entrypoints.commands.connectReadOnlyMcp();
-  assert.equal((await p.bridge.call('get_file_access')).granted, true);
-  assert.equal(p.pickerCalls(), 0);
-});
-
-test('first file request asks once and rejects before access; the next granted request reads through the broker', async (t) => {
-  const { bridge, directory, pickerCalls, mediaFolder } = await bundledPanel(t);
-  await fs.writeFile(join(directory, 'grant.txt'), 'Granted fixture text');
-  const list = mediaFolder.getEntries;
-  mediaFolder.getEntries = async () => Promise.all((await list()).map(async entry => ({ ...entry,
-    nativePath: join(directory, entry.name),
-    getMetadata: async () => ({ size: (await fs.stat(join(directory, entry.name))).size }),
+function readableEntries(folder, root) {
+  const list = folder.getEntries;
+  folder.getEntries = async () => Promise.all((await list()).map(async entry => ({ ...entry,
+    nativePath: join(root, entry.name),
+    getMetadata: async () => ({ size: (await fs.stat(join(root, entry.name))).size }),
   })));
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(pickerCalls(), 1);
-  const result = await bridge.call('api_load_text', { path: 'grant.txt' });
-  assert.equal(result.characters, 'Granted fixture text'.length);
-  assert.equal(pickerCalls(), 1, 'Granted calls do not keep asking');
+  return folder;
+}
+
+test('a file request reads the project folder through the broker and follows a project switch', async (t) => {
+  const p = await bundledPanel(t);
+  await fs.writeFile(join(p.directory, 'note.txt'), 'First project text');
+  readableEntries(p.projectFolder, p.directory);
+  assert.equal((await p.bridge.call('api_load_text', { path: 'note.txt' })).characters, 'First project text'.length);
+  // A .prproj inside project-files works one level up, next to the footage.
+  const second = join(p.directory, 'second video & more');
+  await fs.mkdir(join(second, 'project-files'), { recursive: true });
+  await fs.writeFile(join(second, 'note.txt'), 'Second');
+  const folder = readableEntries({ ...folderAdapter(second), name: 'second video & more', nativePath: second, isFolder: true }, second);
+  p.storage.getEntryWithUrl = async url => {
+    if (decodeURIComponent(url) !== 'file:' + second) throw new Error('No such entry');
+    return folder;
+  };
+  p.project.path = join(second, 'project-files', 'Video.prproj');
+  assert.equal((await p.bridge.call('api_load_text', { path: 'note.txt' })).characters, 'Second'.length);
+  assert.equal((await p.bridge.call('get_file_access', { includePath: true })).folder.nativePath, second);
+  await assert.rejects(p.bridge.call('api_load_text', { path: '../note.txt' }), { code: 'INVALID_API_ARGUMENT' });
 });
 
-test('invalid paths do not open a picker; picker cancellation/failure leaves transport and default editing available', async (t) => {
-  const { bridge, elements, storage, pickerCalls } = await bundledPanel(t);
-  await bridge.call('get_capabilities');
+test('unsaved and shared-location projects get no file root while editing stays available', async (t) => {
+  const p = await bundledPanel(t);
+  await p.bridge.call('get_capabilities');
   for (const path of ['../private.txt', '/private.txt', 'folder/../private.txt'])
-    await assert.rejects(bridge.call('api_load_text', { path }), { code: 'INVALID_API_ARGUMENT' });
-  assert.equal(pickerCalls(), 0);
-  storage.getFolder = async () => null;
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-  storage.getFolder = async () => { throw new Error('Private native details'); };
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  assert.match(elements.get('choose-media-folder').attributes['aria-label'], /Folder selection failed/);
-  const c = await bridge.call('get_capabilities');
-  assert.equal(c.mediaFolderGranted, false);
-  assert.equal(c.writesEnabled, true);
+    await assert.rejects(p.bridge.call('api_load_text', { path }), { code: 'INVALID_API_ARGUMENT' });
+  for (const path of ['', '/Users/editor/Movies/Loose.prproj']) {
+    p.project.path = path;
+    await assert.rejects(p.bridge.call('api_load_text', { path: 'note.txt' }), { code: 'PROJECT_FOLDER_UNAVAILABLE' });
+  }
+  assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
+  assert.equal((await p.bridge.call('get_capabilities')).writesEnabled, true);
 });
 
-test('a file permission preflight failure is a completed receipt and is never retried under the same write ID', async (t) => {
-  const { bridge, directory, pickerCalls } = await bundledPanel(t);
-  await bridge.call('get_capabilities');
-  await assert.rejects(bridge.call('import_media', {
+test('a project-folder preflight failure is a completed receipt and is never retried under the same write ID', async (t) => {
+  const p = await bundledPanel(t);
+  await p.bridge.call('get_capabilities');
+  await assert.rejects(p.bridge.call('import_media', {
     projectId: 'stale-project', operationId: randomUUID(), paths: ['clip.mov'],
   }), { code: 'ACTIVE_CONTEXT_CHANGED' });
-  assert.equal(pickerCalls(), 0, 'A stale project must not open a permission dialog');
   const args = { projectId: 'project-fixture', operationId: randomUUID(), paths: ['clip.mov'] };
-  await assert.rejects(bridge.call('import_media', args), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal((await bridge.call('get_capabilities')).mediaFolderGranted, true);
-  await assert.rejects(bridge.call('import_media', args), { code: 'MEDIA_FOLDER_REQUIRED' });
-  const receipt = JSON.parse(await fs.readFile(join(directory, `operation-${args.operationId}.json`), 'utf8'));
+  const saved = p.project.path;
+  p.project.path = '';
+  await assert.rejects(p.bridge.call('import_media', args), { code: 'PROJECT_FOLDER_UNAVAILABLE' });
+  p.project.path = saved;
+  await assert.rejects(p.bridge.call('import_media', args), { code: 'PROJECT_FOLDER_UNAVAILABLE' });
+  const receipt = JSON.parse(await fs.readFile(join(p.directory, `operation-${args.operationId}.json`), 'utf8'));
   assert.equal(receipt.state, 'completed');
-  assert.equal(receipt.outcome.error.code, 'MEDIA_FOLDER_REQUIRED');
-  await assert.rejects(bridge.call('import_media', { ...args, operationId: randomUUID() }), { code: 'FILE_NOT_FOUND' });
+  assert.equal(receipt.outcome.error.code, 'PROJECT_FOLDER_UNAVAILABLE');
+  await assert.rejects(p.bridge.call('import_media', { ...args, operationId: randomUUID() }), { code: 'FILE_NOT_FOUND' });
 });
 
-test('Stop invalidates a pending picker and never restores its file access or saved token', async (t) => {
-  const { bridge, entrypoints, storage, saved, mediaFolder } = await bundledPanel(t);
-  await bridge.call('get_capabilities');
-  let finish;
-  storage.getFolder = () => new Promise(resolve => { finish = resolve; });
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  entrypoints.commands.disconnectReadOnlyMcp();
-  finish(mediaFolder);
-  await delay(0);
-  await entrypoints.commands.connectReadOnlyMcp();
-  assert.equal((await bridge.call('get_capabilities')).mediaFolderGranted, false);
-  assert.equal(saved.size, 0);
-});
-
-test('a slow picker never holds the file request beyond its deadline or opens repeated dialogs', async (t) => {
-  const { bridge, entrypoints, storage } = await bundledPanel(t);
-  await bridge.call('get_capabilities');
-  let finish;
-  let calls = 0;
-  storage.getFolder = () => { calls++; return new Promise(resolve => { finish = resolve; }); };
-  for (let i = 0; i < 2; i++)
-    await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(calls, 1);
-  entrypoints.commands.disconnectReadOnlyMcp();
-  finish(null);
-  await delay(0);
+test('one request never takes files from two project folders', async (t) => {
+  const p = await bundledPanel(t);
+  await p.bridge.call('get_capabilities');
+  const other = join(p.directory, 'other');
+  await fs.mkdir(other);
+  for (const root of [p.directory, other]) {
+    await fs.writeFile(join(root, 'a.mov'), 'a');
+    await fs.writeFile(join(root, 'b.mov'), 'b');
+  }
+  const open = p.storage.getEntryWithUrl;
+  p.storage.getEntryWithUrl = async url => url === 'file:' + other
+    ? readableEntries({ ...folderAdapter(other), name: 'other', nativePath: other, isFolder: true }, other) : open(url);
+  readableEntries(p.projectFolder, p.directory);
+  const paths = [join(p.directory, 'Fixture.prproj'), join(other, 'Other.prproj')];
+  let reads = 0;
+  Object.defineProperty(p.project, 'path', { get: () => paths[Math.min(reads++, 1)] });
+  await assert.rejects(p.bridge.call('import_media', {
+    projectId: 'project-fixture', operationId: randomUUID(), paths: ['a.mov', 'b.mov'],
+  }), { code: 'ACTIVE_CONTEXT_CHANGED' });
 });
 
 test('Reload restores transport after storage failure and enables editing only when connected', async (t) => {
@@ -780,7 +519,6 @@ test('Reload restores transport after storage failure and enables editing only w
 test('Reload preserves typed handles and file access when the external MCP server is restarted', async (t) => {
   const { bridge, directory, entrypoints } = await bundledPanel(t);
   await bridge.call('get_capabilities');
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
   const { Client } = await import('@modelcontextprotocol/client');
   const { StdioClientTransport } = await import('@modelcontextprotocol/client/stdio');
   async function startClient() {
@@ -797,7 +535,7 @@ test('Reload preserves typed handles and file access when the external MCP serve
   await entrypoints.commands.reloadBridge();
   const restarted = await startClient();
   const caps = await restarted.callTool({ name: 'premiere_get_capabilities', arguments: {} });
-  assert.equal(caps.structuredContent.mediaFolderGranted, true);
+  assert.equal(caps.structuredContent.fileRoot, 'active-project');
   assert.equal(caps.structuredContent.writesEnabled, true);
   const result = await restarted.callTool({ name: 'premiere_api_read', arguments: {
     memberId: 'Project@name', target: context.project.$ref, parameters: {} } });
@@ -819,19 +557,6 @@ test('a late storage failure cannot show an error after Stop', async (t) => {
   assert.equal(elements.get('toggle-connection').textContent, 'Launch');
   assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'offline');
   assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
-});
-
-test('expired remembered access stays quiet until a file request requires a fresh grant', async (t) => {
-  const { bridge, elements, pickerCalls, saved } = await bundledPanel(t, { savedMedia: true,
-    storage: { getEntryForPersistentToken: async () => { throw new Error('Expired grant'); } } });
-  const c = await bridge.call('get_capabilities');
-  assert.equal(c.writesEnabled, true);
-  assert.equal(c.mediaFolderGranted, false);
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  assert.equal(saved.size, 1);
-  assert.equal(pickerCalls(), 0);
-  await assert.rejects(bridge.call('api_load_text', { path: 'grant.txt' }), { code: 'MEDIA_FOLDER_REQUIRED' });
-  assert.equal(pickerCalls(), 1);
 });
 
 test('read-only client configuration hides every mutation tool at MCP discovery', async (t) => {

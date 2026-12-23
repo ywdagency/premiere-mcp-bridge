@@ -12,7 +12,6 @@ export interface ControlHost {
   projectItem(item: FolderItem): ProjectItem;
   writesEnabled(): boolean;
   resolveMedia(paths: string[]): Promise<string[]>;
-  mediaGranted(): boolean;
 }
 export class PremiereControl {
   private readonly working = new Map<string, Set<string>>();
@@ -54,7 +53,7 @@ export class PremiereControl {
     for (const key of this.protectedBackups) if (JSON.parse(key)[0] === projectId) this.protectedBackups.delete(key);
   }
   capabilities(): Record<string, unknown> {
-    return { writesEnabled: this.host.writesEnabled(), mediaFolderGranted: this.host.mediaGranted(),
+    return { writesEnabled: this.host.writesEnabled(), fileRoot: 'active-project',
       workingSequences: Array.from(this.working, ([projectId, ids]) => Array.from(ids, (id) => ({ projectId, id }))).flat()
         .filter(({ projectId, id }) => this.isWorking(projectId, id)),
       authorizedSequences: [...this.authorized.values()] };

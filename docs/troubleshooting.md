@@ -10,7 +10,7 @@ Start with `premiere_get_capabilities` and `premiere_get_project` with `{}`. The
 | Panel Reload does not restore missing agent tools | Reload restarts only the plugin transport. Restart/reconnect the MCP server in the client if its external Node process exited. |
 | Changed code or manifest is not visible | Rebuild first. Use UDT Reload for JavaScript; manifest changes require UDT Unload/Load. These are different from the panel's transport Reload. Actual plugin unload loses session ownership and handles. |
 | Project or active sequence is null | Open the intended project/sequence manually. Inspection does not choose one for you. |
-| A file request returns `MEDIA_FOLDER_REQUIRED` | The valid request triggered a native folder dialog and stopped before file I/O. Approve the intended folder, then issue a new request. A write with this confirmed preflight rejection needs a new UUID. Cancellation leaves access denied. |
+| A file request returns `PROJECT_FOLDER_UNAVAILABLE` | The project is unsaved, saved directly in a shared location (volume root, home, Desktop, Documents, Downloads, Movies, cloud-drive root), or its folder cannot be opened. Save it in its own folder, then issue a new request with a new UUID for a write. On macOS also check that Premiere itself may access that location. |
 | `WRITES_DISABLED` or write tools are absent | Check that the plugin is running. `PREMIERE_MCP_READ_ONLY=1` omits write tools in the server; change that configuration and restart its process only when editing is intended. There is no separate Enable Editing control. |
 | A source sequence or asset is protected | Use a fresh verified BACKUP/WORK chain. Exact human-requested in-place edits can use the documented verified-backup authorization; never infer permission from a saved WORK name after unload. Retained backups and shared media remain protected. |
 | A handle or clip precondition is stale | Read fresh context and clip boundaries. Handles expire or invalidate after affected writes and actual plugin unload. Panel transport Reload preserves them. |
@@ -30,7 +30,7 @@ In Premiere 26.5, `TickTime.timeToTimecode`, `TickTime.timecodeToTime` and `new 
 
 Single-item move/trim tools do not coordinate linked audio/video, ripple or move between tracks. Convenience trim supports inward edits of forward 1x clips. Generic native actions have their own semantics. Exact ticks are integer strings; source In/Out are relative to the project item, not embedded media timecode. See [clip timing](clip-inspection.md).
 
-Global preferences/cache operations, dirty-close choices, AME queue submission, transcription, scene detection, MOGRT insertion, preset creation and every effect/codec have not all been live-tested. Native output preflight is not an atomic no-overwrite guarantee. Keep granted folders trusted. Concurrent manual editing can invalidate reads; a saved operation receipt must never be used to restore an old source snapshot.
+Global preferences/cache operations, dirty-close choices, AME queue submission, transcription, scene detection, MOGRT insertion, preset creation and every effect/codec have not all been live-tested. Native output preflight is not an atomic no-overwrite guarantee. Keep project folders trusted. Concurrent manual editing can invalidate reads; a saved operation receipt must never be used to restore an old source snapshot.
 
 Import diagnostics include original host exception text and can expose file paths or names to the client and its logs. Sanitize both the outer error and nested diagnostics before sharing.
 

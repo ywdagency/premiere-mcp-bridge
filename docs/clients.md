@@ -1,7 +1,5 @@
 # MCP client setup
 
-Since 0.4.0 the panel includes an optional red/green folder-access button. It does not change agent connection: read the existing grant first and never ask for a folder just to connect. The 0.4.0 Node diagnostic reports panelFolderButtonAvailable from the running plugin; older runtimes have no button.
-
 Windows onboarding in v0.4.18 remains experimental. Generators use native Windows node.exe and escaped Windows paths, but no real Windows agent/Premiere session is verified. Follow [Windows installation and testing](windows.md); the earlier native client evidence below remains scoped to macOS. Do not launch the bridge through WSL or change unrelated client entries.
 
 
@@ -45,7 +43,7 @@ This builds the plugin and creates/updates `.codex/config.toml` in this clone. I
 
 Generated Codex configuration sets `tool_timeout_sec = 45`, leaving room above the bridge's 30-second deadline. Regenerate older configurations that set it to 20 seconds. This changes the client wait limit, not the native request budget.
 
-To inspect only, run `npm run setup -- --read-only`. Do not copy the generated personal paths into another installation. Setup does not start Premiere or grant external-folder access.
+To inspect only, run `npm run setup -- --read-only`. Do not copy the generated personal paths into another installation. Setup does not start Premiere.
 
 Official sources: [Codex MCP configuration](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) and [trusted project configuration](https://learn.chatgpt.com/docs/config-file/config-advanced#project-config-files-codexconfigtoml).
 
@@ -93,11 +91,11 @@ With an active synthetic sequence, `premiere_get_sequence_clips` with `{"limit":
 
 ## Lifecycle and permissions
 
-The plugin connects automatically, with editing enabled. Stop blocks access while retaining the remembered external-folder approval; Launch resumes. Panel Reload restarts transport while preserving session ownership, handles, job records and receipts. It cannot restart an exited client-owned Node process. Actual UDT/host plugin unload resets session ownership/registries and does not cancel native jobs. Do not confuse panel Reload with UDT Reload. After an upgrade, compare `bridgeVersion` from `premiere_get_capabilities` with the expected source/package version. An installer reporting a new version does not prove that its JavaScript is already running; panel Reload cannot activate a new JavaScript runtime. Use the actual plugin/host reload workflow for your installation and account for lost session handles/ownership before continuing. For an installed CCX, update it through the Adobe installer; UDT Unload/Load is only for development registrations. Duplicate installed versions of the same plugin ID can leave an older runtime selected. Preserve plugin data and durable receipts before removing an old registration: uninstall can remove shared storage even when a newer version remains installed. Restore original private-directory permissions as well as data, and confirm the running version through MCP after reopening the installed panel.
+The plugin connects automatically, with editing enabled. Stop blocks access; Launch resumes. Panel Reload restarts transport while preserving session ownership, handles, job records and receipts. It cannot restart an exited client-owned Node process. Actual UDT/host plugin unload resets session ownership/registries and does not cancel native jobs. Do not confuse panel Reload with UDT Reload. After an upgrade, compare `bridgeVersion` from `premiere_get_capabilities` with the expected source/package version. An installer reporting a new version does not prove that its JavaScript is already running; panel Reload cannot activate a new JavaScript runtime. Use the actual plugin/host reload workflow for your installation and account for lost session handles/ownership before continuing. For an installed CCX, update it through the Adobe installer; UDT Unload/Load is only for development registrations. Duplicate installed versions of the same plugin ID can leave an older runtime selected. Preserve plugin data and durable receipts before removing an old registration: uninstall can remove shared storage even when a newer version remains installed. Restore original private-directory permissions as well as data, and confirm the running version through MCP after reopening the installed panel.
 
-A valid file request without a folder grant opens the native picker and returns `MEDIA_FOLDER_REQUIRED` before file I/O. After approval submit a new request; a write rejected by this completed preflight needs a new operation UUID. This exception never authorizes retrying an uncertain write with a new ID. The same plugin ID restores the saved token across normal restarts and updates. Stop/Launch/Reload preserve it. Explicit premiere_forget_file_access removes it; unusable tokens require renewed approval only for an actual file request. Invalid paths do not open the picker.
+File access follows the open project: the root is the folder holding the saved `.prproj`, or its parent when that folder is named `project-files`. There is no folder picker, folder button or saved grant, and the root changes when you switch projects. Without a usable project folder a file request returns `PROJECT_FOLDER_UNAVAILABLE` before file I/O.
 
-For every generator, `--read-only` sets `PREMIERE_MCP_READ_ONLY=1`. That server omits all write tools; the plugin cannot restore omitted tools. Read-only here means no native content mutation. Reads can still create internal handles/event subscriptions or request a file grant. Tool annotations and client approval policies are separate from the plugin's working-sequence guard.
+For every generator, `--read-only` sets `PREMIERE_MCP_READ_ONLY=1`. That server omits all write tools; the plugin cannot restore omitted tools. Read-only here means no native content mutation. Reads can still create internal handles and event subscriptions. Tool annotations and client approval policies are separate from the plugin's working-sequence guard.
 
 | Environment variable | Default | Purpose |
 | --- | --- | --- |

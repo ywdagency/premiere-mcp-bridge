@@ -20,7 +20,7 @@ Automatic discovery uses the current Windows account's %APPDATA%/Adobe/UXP/Plugi
 
 Client generators use the current native node.exe and absolute server path as separate arguments; spaces/backslashes survive JSON/TOML serialization. Existing client configuration must be preserved during manual merge. Source and test paths must remain on the same Windows computer/account as Premiere. WSL/Linux, remote containers and a cloud-only chat are not supported ways to launch this local Windows bridge.
 
-File tool paths stay forward-slash relative to the deliberately approved media folder. Since 0.4.0 the panel has an optional red/green Files button for deliberate folder selection; 0.4.2 added clear hover/press/busy feedback. This does not change the grant boundary. The Node broker rejects Windows device names, alternate streams, trailing-dot/space aliases and invalid characters, in addition to traversal, links/junctions, containment and no-overwrite checks. A successful read of a cached folder grant must not request it again; a missing grant prompts only for a real authorized file task.
+File tool paths stay forward-slash relative to the open project's folder (its parent for a `project-files` folder). The Node broker rejects Windows device names, alternate streams, trailing-dot/space aliases and invalid characters, in addition to traversal, links/junctions, containment and no-overwrite checks. Deriving and opening the project folder on Windows is covered only by fixtures.
 
 ## Install from PowerShell or Command Prompt
 
@@ -49,7 +49,7 @@ In Premiere enable Developer Mode under the Plugins preferences, then open Windo
 npm run doctor
 ```
 
-Success requires actual running version 0.4.18 and no missing commands. Ask your agent to list its tools (21 in read-only mode), call premiere_get_capabilities and premiere_get_project, and inspect the active sequence/clips if present. A null project/sequence is valid. Do not import, create, edit, save, export, request a media grant or revoke approval as an installation check. Never report successful connection merely because Adobe accepted the package.
+Success requires actual running version 0.4.18 and no missing commands. Ask your agent to list its tools (21 in read-only mode), call premiere_get_capabilities and premiere_get_project, and inspect the active sequence/clips if present. A null project/sequence is valid. Do not import, create, edit, save, export, run file operations as an installation check. Never report successful connection merely because Adobe accepted the package.
 
 ## Help verify Windows
 
@@ -67,7 +67,7 @@ The first useful contribution is the read-only installation/connection result. T
 | Safe native reads | Capabilities, project, active sequence and paginated clips/ticks/timecodes work without changing selection/playback/context |
 | Filesystem boundary | Per-user IPC ACLs exclude untrusted users; file symlinks/directory junctions, DOS aliases, ADS, case variants and output collisions cannot bypass containment |
 | Windows paths | Test a clone/profile/media path with spaces and Unicode; separately test UNC/redirected profiles if support is intended |
-| Grant and lifecycle | Actual folder consent for a disposable file task, Stop/Launch/Reload, normal restart and same-ID upgrade retain approval; explicit revocation is separately owner-authorized |
+| File root and lifecycle | A disposable saved project resolves its own folder, follows a project switch and refuses shared locations; Stop/Launch/Reload and normal restart keep this |
 | Isolated editing | On a disposable approved project: import, create a sequence, move/trim, explicit save/export and read back results; never use the owner's working edit |
 | Recovery and cleanup | Disconnect/reconnect, exact-operation recovery, locked/missing files and cancelled consent fail clearly; old receipts/config remain unchanged and test files are removed |
 

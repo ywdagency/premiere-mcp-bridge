@@ -66,32 +66,16 @@ export function createDispatcher(
     get_render_batch: native('getRenderBatch'),
     get_project_items: native('projectItems'),
     organize_project: native('organizeProject'),
-    forget_file_access: async ({ args, expiresAt }) => {
-      if (args.confirm !== true)
-        throw new BridgeError('EXPLICIT_AUTHORIZATION_REQUIRED', 'Confirm the human request to forget file access.');
-      const project = await host.getActiveProject();
-      if (!project || project.guid.toString() !== args.projectId)
-        throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The requested project is no longer active.');
-      if (!control?.capabilities().writesEnabled)
-        throw new BridgeError('WRITES_DISABLED', 'Launch Premiere MCP Bridge first.');
-      if (Date.now() >= expiresAt)
-        throw new BridgeError('REQUEST_EXPIRED', 'The request expired before forgetting access.');
-      if (!host.forgetFileAccess)
-        throw new BridgeError('FILE_ACCESS_DIAGNOSTICS_UNAVAILABLE', 'This host cannot forget file access.');
-      host.forgetFileAccess();
-      return { readOnly: false, operationId: args.operationId, fileAccessForgotten: true, saved: false };
-    },
     get_file_access: async ({ args }) => {
       if (!host.getFileAccess)
         throw new BridgeError('FILE_ACCESS_DIAGNOSTICS_UNAVAILABLE', 'This host has no file-access diagnostics provider.');
-      return { ...host.getFileAccess(args.includePath === true), readOnly: true };
+      return { ...(await host.getFileAccess(args.includePath === true)), readOnly: true };
     },
     get_capabilities: async () => ({
       bridgeVersion: PLUGIN_VERSION,
       protocolVersion: 1,
       host: { name: host.name, version: host.version, uxpVersion: host.uxpVersion },
       writesEnabled: false,
-      mediaFolderGranted: false,
       workingSequences: [],
       ...control?.capabilities(),
       ...api?.capabilities(),

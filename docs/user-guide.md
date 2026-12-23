@@ -22,7 +22,7 @@ Example inspection prompt:
 
 | Control | What it does |
 | --- | --- |
-| Stop | Blocks bridge access while retaining the approved folder and persistent token. |
+| Stop | Blocks bridge access. |
 | Launch | Resumes the plugin transport with editing available. It does not launch Premiere or the AI client. |
 | Reload in the plugin panel | Restarts transport and preserves session handles, jobs, working ownership and receipts. It does not load newly installed JavaScript or refresh the client's tool list. |
 | Reconnect/restart MCP in the client | Starts the client's server process again and refreshes tools/configuration. |
@@ -52,15 +52,13 @@ Agents can use the new project inventory and organization tools to create/rename
 
 > Sort this project's existing materials into Footage, Audio, Graphics and Sequences bins. Reuse suitable existing bins. Keep filenames, media links and all timelines unchanged. Do not save the project.
 
-This changes only the Project panel's folder structure. It needs no external-folder approval or sequence copies and preserves protection against source deletion/content edits. The agent works in batches of up to 20 actions, checks the actual result and reports any uncompleted batches. Keep manual project reorganization idle during the operation. Each batch has its own Premiere Undo transaction. Use a plugin and MCP server exposing these commands. Preview 0.4.4 has native creation/item-move verification on Premiere 26.5; bin rename, populated-bin moves and Undo remain unverified. See [the report](release/candidate-0.4.4.md).
+This changes only the Project panel's folder structure. It needs no file access or sequence copies and preserves protection against source deletion/content edits. The agent works in batches of up to 20 actions, checks the actual result and reports any uncompleted batches. Keep manual project reorganization idle during the operation. Each batch has its own Premiere Undo transaction. Use a plugin and MCP server exposing these commands. Preview 0.4.4 has native creation/item-move verification on Premiere 26.5; bin rename, populated-bin moves and Undo remain unverified. See [the report](release/candidate-0.4.4.md).
 
 ## Files, saves and exports
 
-Connection alone does not need a folder. A deliberate import/output operation needs a separate native media-folder approval. The agent can inspect the existing grant with premiere_get_file_access; it requests its private path only when needed. Approve the intended working folder in Adobe's dialog. Commands use paths relative to that folder and still validate each file. Do not grant an entire disk just to connect.
+File access follows the open project: the root is the folder holding the saved `.prproj`, or its parent when that folder is named `project-files`. There is no folder picker, folder button or saved grant, and the root changes when you switch projects. The agent can check it with premiere_get_file_access and requests the private path only when needed. Commands use paths relative to that folder and still validate each file.
 
-Since 0.4.0 the panel has a folder button: red means no usable grant, green means a folder is approved. From 0.4.1 the labelled Files button sits before Running in the lower row. It brightens on hover and displays an in-panel tooltip on hover/keyboard focus with the status, approved folder name and purpose. Escape hides the tooltip; click to choose or change the folder. There is no editable path setting. Cancelling or failing selection preserves the old grant. The connection/status remains independent of file permission. An agent should reuse an existing approval and determine its path itself. The saved project's folder can be the preferred destination when it is inside the approved folder, but saving a project there does not itself grant the plugin file access. With no existing approval, the human can explicitly click the folder button or a deliberate file request opens Adobe's native dialog; ordinary timeline work does not need it. Older runtimes do not have this button.
-
-Saving is a separate instruction. For example: “Save this exact project now; keep all backups.” Saves persist current manual changes too. Export/transcription/analysis jobs are also separate requests with file/preset/host requirements. A queued job is not always a finished render, and reloading the plugin does not cancel Adobe/AME work.
+Save the project in its own folder. An unsaved project, or one saved directly on a volume root, in your home folder, Desktop, Documents, Downloads or Movies, gets no file access. Files that live outside the project folder, such as a shared music or intro library, have to be copied into it first.
 
 ## If a command fails
 
@@ -69,12 +67,6 @@ If the client has no tools, inspect its configuration/trust and reconnect it. If
 After a write timeout, tell the agent to recover the identical request/operation ID and inspect the outcome. A new ID is a new operation and can duplicate work. Do not repeatedly ask it to retry an unknown edit or import. Existing-source protection, stale context and unsupported API errors are documented in [troubleshooting](troubleshooting.md).
 
 For a public bug report, include versions, the tool/error code and a synthetic reproduction. Remove personal paths, names, transcripts and raw logs. Security reports use [SECURITY.md](../SECURITY.md), not public issues. The preview's [verification scope](release/final-review-0.3.8.md) is separate from catalog coverage.
-
-## Remembered file approval
-
-In preview 0.3.11, Stop, Launch and Reload retain the approved folder; normal Premiere/plugin restarts and same-ID updates restore the persistent token. No new panel setting is required. To revoke it deliberately, ask the agent to call premiere_forget_file_access with confirm:true, the exact active project ID and a fresh operation UUID. This write tool is absent from an inspection-only client. It forgets access without deleting files or cancelling existing Adobe jobs. If restoration fails, diagnostics remain quiet; only an explicit folder-button click or deliberate file operation can request approval again.
-
-Uninstalling, deleting plugin data, moving the folder or OS permission changes can invalidate persistence. An update must preserve the plugin ID and storage; do not uninstall as an update step.
 
 ## Updates
 

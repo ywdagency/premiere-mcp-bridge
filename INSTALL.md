@@ -1,6 +1,6 @@
 # Install with your AI agent
 
-Install preview 0.4.18 from its exact source tag and matching public CCX/checksum. See [verified scope and limits](docs/release/candidate-0.4.18.md). Folder-button selection is optional for actual file tasks and is never an installation requirement.
+Install preview 0.4.18 from its exact source tag and matching public CCX/checksum. See [verified scope and limits](docs/release/candidate-0.4.18.md). That published preview uses a picked folder; from 0.4.22 file access follows the open project and Adobe asks for full filesystem access at installation.
 
 Give your local agent this repository URL and ask:
 
@@ -56,10 +56,10 @@ After the panel is open:
 npm run doctor
 ```
 
-Require executing version 0.4.18 and no missing commands. Discover tools in the client's actual MCP connection, then read premiere_get_capabilities and premiere_get_project, and the active sequence if relevant. Inspection-only configuration exposes 21 tools. A null project/sequence is valid. Do not create/import/edit/export/save a project or open a media-folder picker as an installation test.
+Require executing version 0.4.18 and no missing commands. Discover tools in the client's actual MCP connection, then read premiere_get_capabilities and premiere_get_project, and the active sequence if relevant. Inspection-only configuration exposes 21 tools. A null project/sequence is valid. Do not create/import/edit/export/save a project as an installation test.
 
 Finish by reporting the actual version, doctor/first-read result, client configuration location and any remaining human action. If a client needs a new session/reconnect, state that setup is waiting for it. Follow [troubleshooting](docs/troubleshooting.md) rather than claiming success from installer registration alone.
 
 ## After connection
 
-Use the [user guide](docs/user-guide.md) and [agent workflows](docs/agent-workflows.md). When editing is intended, regenerate the configuration without --read-only and reconnect. Normal edits use verified BACKUP/WORK copies and explicit UUID recovery. File access is a separate deliberate grant. No project is saved implicitly.
+Use the [user guide](docs/user-guide.md) and [agent workflows](docs/agent-workflows.md). When editing is intended, regenerate the configuration without --read-only and reconnect. Normal edits use verified BACKUP/WORK copies and explicit UUID recovery. File access follows the open project's folder. No project is saved implicitly.
