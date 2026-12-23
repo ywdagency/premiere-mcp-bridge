@@ -4,6 +4,7 @@
 | --- | --- |
 | Installation and overview | [README](README.md) |
 | Install by giving an agent the repository link | [INSTALL.md](INSTALL.md) |
+| Agent skill: which tool for which task, with recipes | [premiere-editing](skills/premiere-editing/SKILL.md) |
 | Everyday operation and example prompts | [User guide](docs/user-guide.md) |
 | Agent edits, ownership and recovery | [Agent operating guide](docs/agent-workflows.md) |
 | Open-source license and reuse | [Open-source model](OPEN_SOURCE.md) |

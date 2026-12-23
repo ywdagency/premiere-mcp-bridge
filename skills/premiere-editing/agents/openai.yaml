@@ -1,0 +1,7 @@
+interface:
+  display_name: "Premiere Editing"
+  short_description: "Edit Premiere timelines directly and verify the result"
+  default_prompt: "Use $premiere-editing to carry out my editing task in Premiere directly on my sequence and verify the result."
+
+policy:
+  allow_implicit_invocation: true

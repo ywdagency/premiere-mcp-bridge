@@ -49,6 +49,7 @@
     ".github/ISSUE_TEMPLATE/",
     ".github/pull_request_template.md",
     "examples/",
+    "skills/",
     "tests/",
     "manifest.json",
     "updates.json",

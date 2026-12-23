@@ -4,6 +4,8 @@
 
 Add 13 tools: `find_silence`, `find_audio_offset`, `check_export`, `get_sequence_transcript`, `cut_words`, `add_transcript_captions`, `transcribe_clip`, `copy_effects`, `fade_audio`, `create_subclip`, `attach_proxy`, `relink_media` and `list_offline_media`. The first three run FFmpeg on files inside the project folder with fixed arguments. See [0.4.26](docs/release/candidate-0.4.26.md).
 
+Add the [premiere-editing agent skill](skills/premiere-editing/SKILL.md) with recipes for common edits.
+
 ## 0.4.25 — local candidate
 
 Edit original sequences directly: working copies, backup checks and per-sequence authorization are removed, and `delete_working_sequence` becomes `delete_sequence`. The panel is one status line. Remove the in-panel chat, its companion and the update check together with the network and browser-launch permissions.

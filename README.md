@@ -104,6 +104,10 @@ File access follows the open project: the root is the folder holding the saved `
 
 For an inspection-only client configuration, run `npm run setup -- --read-only`. This omits write tools from that Node server even while the plugin runs. Other clients can use the same flag with their generator. See [client permissions](docs/clients.md).
 
+## Agent skill
+
+[skills/premiere-editing](skills/premiere-editing/SKILL.md) tells an agent which tool fits which editing request, with checked example calls. Copy or link the folder into your agent's skills directory (`~/.claude/skills` for Claude Code, `~/.codex/skills` for Codex). Installation does not do this for you. Put personal rules in `references/local-rules.md` inside your copy; the skill reads that file first.
+
 ## API coverage and limits
 
 The source server exposes **91 MCP tools** (34 in inspection-only mode): [named editing tools](docs/editing-tools.md), convenience project/sequence/clip operations, searchable reference tools and a typed native adapter. The `get_project_items` / `organize_project` tools add explicit sorting of existing Project-panel materials into bins without disk-file or timeline changes; see the [organization contract and pending native check](docs/commands.md#project-panel-organization). Six project import/lifecycle adapters are exposed; selected native checks and remaining AE/growing-media variants are separately recorded; see the [API expansion matrix and test plan](docs/api-expansion.md). Installed runtimes report their own command list through capabilities. The pinned Adobe DOM catalog covers **73 types and 707 entries**, including 137 constants. Native evidence is recorded separately for Premiere 26.5; installation/lifecycle observations must identify the actual build tested. These counts describe this checkout, not every Premiere version or full behavioral coverage.

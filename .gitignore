@@ -10,6 +10,7 @@ artifacts/
 .env
 .env.*
 *.log
+skills/*/references/local-rules.md
 .premiere-mcp-bridge/
 Premiere MCP Bridge/
 *.prproj
