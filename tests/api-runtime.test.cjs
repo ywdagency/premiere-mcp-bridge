@@ -12,24 +12,7 @@ const edit = (f, memberId, target, parameters) => ({
 test('native handles preserve source scope, paging, type validation and opaque-value constructors', async () => {
   const f = apiFixture(),
     { c, clip } = await f.clipRef();
-  assert.equal(clip.scope.editable, false);
   assert.equal((await f.read('VideoClipTrackItem#getStartTime', clip)).types[0], 'TickTime');
-  await assert.rejects(
-    f.api.actions(
-      {
-        projectId: f.project.guid,
-        actions: [
-          {
-            memberId: 'VideoClipTrackItem#createSetDisabledAction',
-            target: clip.$ref,
-            parameters: { disabled: true },
-          },
-        ],
-      },
-      deadline(),
-    ),
-    { code: 'SOURCE_SEQUENCE_PROTECTED' },
-  );
   await assert.rejects(f.read('VideoClipTrackItem#evilMethod', clip), {
     code: 'API_MEMBER_NOT_DOCUMENTED',
   });
@@ -68,32 +51,7 @@ test('actions are constructed only inside the lock, invalidate affected handles 
   assert.equal(f.source.items[0].state.disabled, undefined);
   await assert.rejects(f.read('VideoClipTrackItem#isDisabled', clip), { code: 'HANDLE_EXPIRED' });
 });
-test('a media item reached through a working clip never inherits timeline edit permission', async () => {
-  const f = apiFixture(),
-    seq = await f.working(),
-    { clip } = await f.clipRef(seq);
-  const item = await f.read('VideoClipTrackItem#getProjectItem', clip);
-  assert.equal(item.scope.sequenceId, undefined);
-  assert.equal(item.scope.editable, false);
-  await assert.rejects(
-    f.api.actions(
-      {
-        projectId: f.project.guid,
-        actions: [
-          {
-            memberId: 'ProjectItem#createSetNameAction',
-            target: item.$ref,
-            parameters: { inName: 'Bad' },
-          },
-        ],
-      },
-      deadline(),
-    ),
-    { code: 'SOURCE_SEQUENCE_PROTECTED' },
-  );
-  assert.equal(f.media.name, 'Source media');
-});
-test('clip casts use ProjectItem identity while preserving the native transcript receiver and source protection', async () => {
+test('clip casts use ProjectItem identity while preserving the native transcript receiver', async () => {
   const f = apiFixture(),
     seq = await f.working(),
     { clip } = await f.clipRef(seq),
@@ -124,7 +82,6 @@ test('clip casts use ProjectItem identity while preserving the native transcript
   assert.deepEqual(cast.types, ['ClipProjectItem']);
   assert.equal(cast.scope.assetId, item.scope.assetId);
   assert.equal(cast.scope.sequenceId, undefined);
-  assert.equal(cast.scope.editable, false);
   assert.equal(await f.read('Transcript.hasTranscript', null, { clipProjectItem: { $ref: cast.$ref } }), true);
   const transcript = await f.read('Transcript.exportToJSON', null, { clipProjectItem: { $ref: cast.$ref } });
   assert.equal(JSON.parse(transcript).segments[0].text, 'Fixture speech');
@@ -132,15 +89,6 @@ test('clip casts use ProjectItem identity while preserving the native transcript
     parameters: { clipProjectItem: { $ref: cast.$ref } }, view: 'transcriptWords', offset: 1, limit: 1 });
   assert.deepEqual(wordPage.value.rows, [{ start: 2, end: 3, text: 'speech' }]);
   assert.equal(wordPage.value.page.nextOffset, null);
-  await assert.rejects(
-    f.api.actions({
-      projectId: f.project.guid,
-      actions: [{ memberId: 'ClipProjectItem#createSetNameAction', target: cast.$ref,
-        parameters: { inName: 'Must stay protected' } }],
-    }, deadline()),
-    { code: 'SOURCE_SEQUENCE_PROTECTED' },
-  );
-  assert.equal(f.media.name, 'Source media');
 });
 test('source clip timing changes, cross-sequence refs, disabled editing and version mismatch reject', async () => {
   const f = apiFixture(),
@@ -199,7 +147,7 @@ test('temporary selections live through native transaction callbacks and cannot 
     ],
   });
   await assert.rejects(f.api.actions(args(source.clip.$ref), deadline()), {
-    code: 'SOURCE_SEQUENCE_PROTECTED',
+    code: 'INVALID_API_ARGUMENT',
   });
   await f.api.actions(args(clip.$ref), deadline());
   assert.equal(seq.items.length, 0);
@@ -227,47 +175,17 @@ test('jobs return immediately, retain outcomes, refuse deleting a running target
   );
   assert.equal(job.state, 'running');
   await assert.rejects(
-    f.api.deleteWorking({ projectId: f.project.guid, sequenceId: seq.guid }, deadline()),
+    f.api.deleteSequence({ projectId: f.project.guid, sequenceId: seq.guid }, deadline()),
     { code: 'JOB_IN_PROGRESS' },
   );
   f.finishJob();
   await new Promise((resolve) => setImmediate(resolve));
   assert.equal(f.api.job({ jobId: job.jobId }).state, 'native_succeeded');
-  await f.api.deleteWorking({ projectId: f.project.guid, sequenceId: seq.guid }, deadline());
+  await f.api.deleteSequence({ projectId: f.project.guid, sequenceId: seq.guid }, deadline());
   assert.equal(f.sequences.includes(seq), false);
-  await assert.rejects(
-    f.api.deleteWorking({ projectId: f.project.guid, sequenceId: f.source.guid }, deadline()),
-    { code: 'SOURCE_SEQUENCE_PROTECTED' },
-  );
-});
-test('confirmed backup removal refuses another project file, active, renamed and nested sequences', async () => {
-  const f = apiFixture();
-  f.project.path = '/fixture/original.prproj';
-  const backup = await f.project.createSequence('Old backup');
-  f.control.markWorking(f.project, backup);
-  const args = { projectId: f.project.guid, expectedProjectPath: f.project.path, expectedSequenceName: backup.name, sequenceId: backup.guid };
-  await assert.rejects(f.api.deleteWorking({ ...args, expectedProjectPath: '/fixture/copy.prproj' }, deadline()),
-    { code: 'ACTIVE_CONTEXT_CHANGED' });
-  f.setActive(backup);
-  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'ACTIVE_CONTEXT_CHANGED' });
-  f.setActive(f.source);
-  await assert.rejects(f.api.deleteWorking({ ...args, expectedSequenceName: 'Different name' }, deadline()),
-    { code: 'ACTIVE_CONTEXT_CHANGED' });
-  const previous = f.source.items[0].getProjectItem;
-  const nativeItem = await backup.getProjectItem();
-  f.module.ProjectItem.cast = item => item.projectItem ?? item;
-  f.source.items[0].getProjectItem = async () => ({ projectItem: nativeItem });
-  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'SOURCE_ASSET_PROTECTED' });
-  f.source.items[0].getProjectItem = async () => null;
-  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'SEQUENCE_REFERENCES_UNAVAILABLE' });
-  f.source.items[0].getProjectItem = previous;
-  assert.ok(f.sequences.includes(backup));
-  const remove = f.project.deleteSequence;
-  f.project.deleteSequence = async () => true;
-  await assert.rejects(f.api.deleteWorking(args, deadline()), { code: 'OPERATION_OUTCOME_UNKNOWN' });
-  f.project.deleteSequence = remove;
-  assert.equal((await f.api.deleteWorking(args, deadline())).deletedSequenceId, backup.guid);
-  assert.equal(f.sequences.includes(backup), false);
+  const original = f.source.guid;
+  assert.equal((await f.api.deleteSequence({ projectId: f.project.guid, sequenceId: original }, deadline())).deletedSequenceId, original);
+  assert.equal(f.sequences.includes(f.source), false);
 });
 test('event ring is bounded, counts drops, omits native objects/paths and removes exact callback identity', () => {
   const f = apiFixture(),
@@ -396,34 +314,6 @@ test('actual IPC journals nested native action plans canonically and replays bef
   assert.equal(replay.operationReplayed, true);
   assert.equal(f.transactions.length, 1);
 });
-test('an imported asset used in a protected source sequence loses mutation permission even if the bridge imported it', async () => {
-  const f = apiFixture(),
-    before = await f.api.importSnapshot(['source.mov']);
-  f.root.items = [];
-  before.ids.clear();
-  f.root.items.push(f.media);
-  await f.api.captureImports(before);
-  const { clip } = await f.clipRef(f.source),
-    item = await f.read('VideoClipTrackItem#getProjectItem', clip);
-  assert.equal(item.scope.editable, true);
-  await assert.rejects(
-    f.api.actions(
-      {
-        projectId: f.project.guid,
-        actions: [
-          {
-            memberId: 'ProjectItem#createSetNameAction',
-            target: item.$ref,
-            parameters: { inName: 'Blocked' },
-          },
-        ],
-      },
-      deadline(),
-    ),
-    { code: 'SOURCE_ASSET_PROTECTED' },
-  );
-  assert.equal(f.media.name, 'Source media');
-});
 test('frame export rejects mismatched output directories and excessive dimensions before native execution', async () => {
   const f = apiFixture(),
     seq = await f.working(),
@@ -467,4 +357,16 @@ test('an ambiguous native union does not grant every candidate type for mutation
     () => resolveValue({ $ref: chain.$ref }, { kind: 'ref', name: 'VideoComponentChain' }, f.api),
     { code: 'INVALID_API_ARGUMENT' },
   );
+});
+
+test('an original timeline clip and its source item can be edited without a copy, backup or permission', async () => {
+  const f = apiFixture(), { clip } = await f.clipRef(f.source);
+  const item = await f.read('VideoClipTrackItem#getProjectItem', clip);
+  await f.api.actions({ projectId: f.project.guid, actions: [
+    { memberId: 'VideoClipTrackItem#createSetDisabledAction', target: clip.$ref, parameters: { disabled: true } },
+    { memberId: 'ProjectItem#createSetNameAction', target: item.$ref, parameters: { inName: 'Renamed' } },
+  ] }, deadline());
+  assert.equal(f.media.name, 'Renamed');
+  assert.equal(f.transactions.length, 1);
+  assert.equal(f.sequences.length, 1);
 });

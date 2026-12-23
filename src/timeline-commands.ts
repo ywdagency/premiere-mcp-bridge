@@ -1,8 +1,7 @@
 // Handlers for the named editing commands. Only fixed, documented Premiere members.
-// Writes keep the bridge rules: owned sequences, exact preconditions, locked transactions.
+// Writes keep the bridge rules: exact preconditions, locked transactions.
 import { AnimationRow, BridgeArgs, BridgeError, CaptionRow } from './bridge-protocol';
 import type { PremiereApi, ApiHost } from './api-runtime';
-import type { PremiereControl } from './premiere-control';
 import { findProjectItem } from './project-organization';
 import { transcriptPage } from './transcript-inspection';
 import { versionSupported } from './api-policy';
@@ -28,8 +27,11 @@ const CAPTION_RESERVE_MS = 6000; // time kept to finish the current caption and 
 const fail = (code: string, message: string): never => { throw new BridgeError(code, message); };
 const clipped = (value: unknown, max = 256): string => String(value ?? '').slice(0, max);
 
+// Premiere returns this placeholder for a sequence without In/Out points.
+const pointTicks = (ticks: string | null): string | null => ticks === '-101606400000000000' ? null : ticks;
+
 export class TimelineCommands {
-  constructor(private readonly host: ApiHost, private readonly control: PremiereControl, private readonly api: PremiereApi) {}
+  constructor(private readonly host: ApiHost, private readonly api: PremiereApi) {}
 
   private get ppro(): any { return this.host.module; }
   private time(ticks: unknown): any { return this.ppro.TickTime.createWithTicks(String(ticks)); }
@@ -52,11 +54,9 @@ export class TimelineCommands {
     if (!sequence) fail('SEQUENCE_NOT_FOUND', 'The requested sequence is not in this project.');
     return sequence;
   }
-  private async owned(args: BridgeArgs, expiresAt: number): Promise<{ project: any; sequence: any }> {
+  private async target(args: BridgeArgs, expiresAt: number): Promise<{ project: any; sequence: any }> {
     this.gate(expiresAt);
     const project = await this.project(args), sequence = await this.sequence(project, args);
-    if (!this.control.mayEdit(project.guid.toString(), sequence.guid.toString()))
-      fail('SOURCE_SEQUENCE_PROTECTED', 'Timeline edits require a bridge working copy or explicit sequence authorization with a verified backup.');
     return { project, sequence };
   }
 
@@ -165,7 +165,7 @@ export class TimelineCommands {
       pixelAspectRatio: await optional(() => settings.getVideoPixelAspectRatio()),
       audioSampleRate: (await optional<any>(() => settings.getAudioSampleRate()))?.value ?? null,
       ticksPerFrame: await optional(() => sequence.getTimebase()),
-      inTicks: await ticksOf(() => sequence.getInPoint()), outTicks: await ticksOf(() => sequence.getOutPoint()),
+      inTicks: pointTicks(await ticksOf(() => sequence.getInPoint())), outTicks: pointTicks(await ticksOf(() => sequence.getOutPoint())),
       playheadTicks: await ticksOf(() => sequence.getPlayerPosition()), endTicks: await ticksOf(() => sequence.getEndTime()),
       zeroPointTicks: await ticksOf(() => sequence.getZeroPoint()), workArea });
   }
@@ -357,7 +357,7 @@ export class TimelineCommands {
   }
 
   async addClip(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const video = args.videoTrackIndex as number, audio = args.audioTrackIndex as number;
     if (video < 0 && audio < 0) fail('TRACK_NOT_FOUND', 'Choose at least one destination track.');
     if (video >= 0) await this.track(sequence, 'video', video);
@@ -380,7 +380,7 @@ export class TimelineCommands {
   }
 
   async removeClips(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const natives: any[] = [];
     for (const locator of args.clips as BridgeArgs[]) natives.push(await this.locate(sequence, locator));
     const before = (await this.signature(sequence, MAX_READ_CLIPS)).length;
@@ -480,7 +480,7 @@ export class TimelineCommands {
   }
 
   async splitClips(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     if ((args.trackType === undefined) !== (args.trackIndex === undefined))
       fail('INVALID_REQUEST', 'Provide trackType and trackIndex together.');
     const frame = await this.frame(sequence), at = BigInt(args.timeTicks as string);
@@ -496,7 +496,7 @@ export class TimelineCommands {
   }
 
   async cutRanges(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const frame = await this.frame(sequence);
     const ranges: Range[] = (args.ranges as Array<{ startTicks: string; endTicks: string }>)
       .map((r) => ({ start: BigInt(r.startTicks), end: BigInt(r.endTicks) }))
@@ -543,7 +543,7 @@ export class TimelineCommands {
 
   async setClipState(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.enabled === undefined && args.name === undefined) fail('INVALID_REQUEST', 'Provide enabled and/or name.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     this.transaction(project, expiresAt, 'MCP: clip state', () => [
       ...(args.enabled === undefined ? [] : [clip.createSetDisabledAction(args.enabled === false)]),
@@ -555,7 +555,7 @@ export class TimelineCommands {
   // Effects and transitions
 
   async addEffect(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     const video = args.trackType === 'video';
     const available: string[] = video
@@ -582,7 +582,7 @@ export class TimelineCommands {
     return { chain, component };
   }
   async removeEffect(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const { chain, component } = await this.component(await this.locate(sequence, args), args);
     const before = await chain.getComponentCount();
     this.transaction(project, expiresAt, 'MCP: remove effect', () => [chain.createRemoveComponentAction(component)]);
@@ -603,7 +603,7 @@ export class TimelineCommands {
   }
   async setEffectParam(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.interpolation !== undefined && args.timeTicks === undefined) fail('INVALID_REQUEST', 'interpolation requires timeTicks.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const param = await this.param(sequence, args);
     const value = this.nativeValue(args.value);
     const varying = !!(await param.isTimeVarying());
@@ -634,7 +634,7 @@ export class TimelineCommands {
   }
   async removeKeyframes(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if ((args.startTicks === undefined) !== (args.endTicks === undefined)) fail('INVALID_REQUEST', 'Provide both startTicks and endTicks, or neither.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const param = await this.param(sequence, args);
     this.transaction(project, expiresAt, 'MCP: remove keyframes', () => [args.startTicks === undefined
       ? param.createSetTimeVaryingAction(false)
@@ -644,7 +644,7 @@ export class TimelineCommands {
 
   async addTransition(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.trackType !== 'video') fail('UNSUPPORTED_MEDIA', 'Premiere UXP can add video transitions only.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     const available: string[] = await this.ppro.TransitionFactory.getVideoTransitionMatchNames();
     if (!available.includes(args.matchName as string)) fail('EFFECT_NOT_FOUND', 'Choose a transition from list_available_effects.');
@@ -662,7 +662,7 @@ export class TimelineCommands {
   }
   async removeTransition(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.trackType !== 'video') fail('UNSUPPORTED_MEDIA', 'Premiere UXP can remove video transitions only.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     const position = this.ppro.Constants.TransitionPosition[args.edge === 'start' ? 'START' : 'END'];
     const track = await this.track(sequence, 'video', args.trackIndex as number);
@@ -684,7 +684,7 @@ export class TimelineCommands {
     return { owner, marker };
   }
   async addMarker(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const { owner, list } = await this.markers(sequence);
     const before = list.length;
     this.transaction(project, expiresAt, 'MCP: add marker', () => [owner.createAddMarkerAction(args.name,
@@ -703,7 +703,7 @@ export class TimelineCommands {
   async updateMarker(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (['name', 'comments', 'startTicks', 'durationTicks', 'colorIndex'].every((k) => args[k] === undefined))
       fail('INVALID_REQUEST', 'Provide at least one marker change.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const { owner, marker } = await this.marker(sequence, args);
     this.transaction(project, expiresAt, 'MCP: update marker', () => [
       ...(args.name === undefined ? [] : [marker.createSetNameAction(args.name)]),
@@ -715,7 +715,7 @@ export class TimelineCommands {
     return this.result(project, sequence, { updated: true });
   }
   async removeMarker(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const { owner, marker } = await this.marker(sequence, args);
     this.transaction(project, expiresAt, 'MCP: remove marker', () => [owner.createRemoveMarkerAction(marker)]);
     return this.result(project, sequence, { total: (await this.markers(sequence)).list.length });
@@ -726,7 +726,7 @@ export class TimelineCommands {
   async setTrack(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.muted === undefined && args.name === undefined) fail('INVALID_REQUEST', 'Provide muted and/or name.');
     if (args.name !== undefined && !this.supports('26.3')) fail('UNSUPPORTED_HOST', 'Track renaming requires Premiere 26.3 or newer.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const track = await this.track(sequence, args.trackType as Kind, args.trackIndex as number);
     if (args.name !== undefined)
       this.transaction(project, expiresAt, 'MCP: rename track', () => [track.createSetNameAction(args.name)]);
@@ -739,7 +739,7 @@ export class TimelineCommands {
   }
   async setSequenceRange(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (BigInt(args.inTicks as string) >= BigInt(args.outTicks as string)) fail('INVALID_REQUEST', 'inTicks must be before outTicks.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     if (args.target === 'work_area') {
       if (!this.supports('26.5')) fail('UNSUPPORTED_HOST', 'The work area requires Premiere 26.5 or newer.');
       this.gate(expiresAt);
@@ -755,7 +755,7 @@ export class TimelineCommands {
     if (args.width === undefined && args.frameRate === undefined) fail('INVALID_REQUEST', 'Provide a frame size and/or frameRate.');
     const fps = args.frameRate === undefined ? undefined : Number(args.frameRate);
     if (fps !== undefined && !(fps > 0 && fps <= 1000)) fail('INVALID_REQUEST', 'frameRate must be above 0 and at most 1000.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const settings = await sequence.getSettings();
     if (args.width !== undefined) {
       const rect = await settings.getVideoFrameRect();
@@ -772,7 +772,7 @@ export class TimelineCommands {
   }
   async insertMogrt(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (!String(args.path).toLowerCase().endsWith('.mogrt')) fail('INVALID_API_ARGUMENT', 'Use a .mogrt file.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const video = args.videoTrackIndex as number, audio = args.audioTrackIndex as number;
     if (video < 0) fail('TRACK_NOT_FOUND', 'A graphic template needs a video track.');
     await this.track(sequence, 'video', video);
@@ -829,14 +829,14 @@ export class TimelineCommands {
   }
   async setGraphicText(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (['text', 'fontName', 'fontSize'].every((k) => args[k] === undefined)) fail('INVALID_REQUEST', 'Provide text, fontName or fontSize.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     return this.result(project, sequence, await this.applyText(project, clip, args, args.text as string | undefined, expiresAt));
   }
 
   async addCaptions(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (!String(args.path).toLowerCase().endsWith('.mogrt')) fail('INVALID_API_ARGUMENT', 'Use a .mogrt file.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const rows = args.captions as unknown as CaptionRow[];
     const video = args.videoTrackIndex as number, audio = (args.audioTrackIndex as number | undefined) ?? -1;
     const frame = await this.frame(sequence);
@@ -907,7 +907,7 @@ export class TimelineCommands {
   }
   async animateClip(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.trackType !== 'video') fail('UNSUPPORTED_MEDIA', 'Only video clips have motion and opacity.');
-    const { project, sequence } = await this.owned(args, expiresAt);
+    const { project, sequence } = await this.target(args, expiresAt);
     const clip = await this.locate(sequence, args);
     const observed = await this.observe(clip, args.clipIndex as number);
     const animations = args.animations as unknown as AnimationRow[];

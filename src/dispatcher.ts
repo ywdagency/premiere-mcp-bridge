@@ -23,13 +23,7 @@ export function createDispatcher(
       const diagnostics = command === 'import_media' ? new ImportDiagnostics() : undefined;
       try {
         api?.ensureNoProjectOperation();
-        const before =
-          command === 'import_media' && api
-            ? await api.importSnapshot(request.args.paths as string[], request.args.projectId, diagnostics)
-            : undefined;
         const result = await control.execute(command, request.args, request.expiresAt, diagnostics);
-        diagnostics?.at('result_registration', 'capture_imports');
-        if (before) await api!.captureImports(before, diagnostics);
         diagnostics?.at('result_registration', 'invalidate_handles');
         api?.afterLegacyWrite(request.args);
         return { readOnly: false, operationId: request.args.operationId, ...result };
@@ -61,7 +55,7 @@ export function createDispatcher(
         ...(request.args.operationId ? { operationId: request.args.operationId } : {}),
       };
     };
-  const timelineCommands = api && control ? new TimelineCommands(api.host, control, api) : undefined;
+  const timelineCommands = api ? new TimelineCommands(api.host, api) : undefined;
   const timeline =
     (method: keyof TimelineCommands): Handler =>
     async (request) => {
@@ -100,10 +94,8 @@ export function createDispatcher(
       protocolVersion: 1,
       host: { name: host.name, version: host.version, uxpVersion: host.uxpVersion },
       writesEnabled: false,
-      workingSequences: [],
       ...control?.capabilities(),
       ...api?.capabilities(),
-      updateStatus: host.getUpdateStatus?.() ?? null,
       commands: COMMAND_LIST.map(({ command, readOnly, minVersion }) => ({
         name: `premiere_${command}`,
         readOnly,
@@ -123,7 +115,6 @@ export function createDispatcher(
         .map((seq) => ({
           id: seq.guid.toString(),
           name: seq.name.slice(0, 256),
-          editable: control?.mayEdit(project!.guid.toString(), seq.guid.toString()) ?? false,
         }));
       if ((await host.getActiveProject())?.guid.toString() !== project?.guid.toString()) {
         throw new BridgeError(
@@ -159,7 +150,7 @@ export function createDispatcher(
     api_get_job: native('job'),
     sequence_from_media: native('sequenceFromMedia'),
     sequence_from_preset: native('sequenceFromPreset'),
-    delete_working_sequence: native('deleteWorking'),
+    delete_sequence: native('deleteSequence'),
     save_project: native('save'),
     save_project_as: native('saveAs'),
     project_open: native('openProject'),
@@ -171,8 +162,6 @@ export function createDispatcher(
     project_set_growing_media_paused: native('setGrowingMediaPaused'),
     create_sequence: write('create_sequence'),
     duplicate_sequence: write('duplicate_sequence'),
-    authorize_sequence: write('authorize_sequence'),
-    revoke_sequence_authorization: write('revoke_sequence_authorization'),
     open_sequence: write('open_sequence'),
     import_media: write('import_media'),
     move_clip: write('move_clip'),

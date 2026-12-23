@@ -27,7 +27,7 @@
 | Publication handoff | [Maintainer checklist](docs/release/publish-checklist.md) |
 | Versioned fresh-checkout and disclosure review | [Final private review 0.3.8](docs/release/final-review-0.3.8.md) |
 | Troubleshooting and known issues | [Troubleshooting](docs/troubleshooting.md) |
-| Daily version checks and release metadata | [Updates](docs/updates.md) |
+| Updating and the feed for older versions | [Updates](docs/updates.md) |
 | License boundaries and Adobe material | [Third-party notices](docs/third-party-notices.md) |
 
 Current preview: [0.4.18 full Codex tools in the panel](docs/release/candidate-0.4.18.md). The [0.4.6 render verification](docs/release/candidate-0.4.6.md) retains its original scope. Earlier [0.3.11 native verification](docs/release/candidate-0.3.11.md) retains its original version/platform scope.

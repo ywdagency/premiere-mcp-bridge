@@ -67,6 +67,7 @@ export class UxpBridge {
     private readonly report: (message: string, failed?: boolean) => void,
     private readonly control?: PremiereControl,
     private readonly api?: PremiereApi,
+    private readonly activity?: (command: { readOnly: boolean } | undefined) => void,
   ) {}
 
   async start(folder: UxpFolder): Promise<boolean> {
@@ -161,10 +162,12 @@ export class UxpBridge {
     const dispatch = async (request: ReadRequest) => {
       this.activeRequest = request;
       this.pathCounter = 0;
+      this.activity?.(COMMAND_LIST.find((entry) => entry.command === request.command));
       try {
         return await handler(request);
       } finally {
         this.activeRequest = undefined;
+        this.activity?.(undefined);
       }
     };
     const spec = COMMAND_LIST.find((entry) => entry.command === request.command)!;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.25 — local candidate
+
+Edit original sequences directly: working copies, backup checks and per-sequence authorization are removed, and `delete_working_sequence` becomes `delete_sequence`. The panel is one status line. Remove the in-panel chat, its companion and the update check together with the network and browser-launch permissions.
+
 ## 0.4.22 — local candidate
 
 File access follows the open Premiere project: the folder of the saved `.prproj`, or its parent for a `project-files` folder, re-derived for every file request. The folder picker, Files button, stored folder token and `forget_file_access` command are removed, and the old token is deleted on startup. The plugin now requests Adobe filesystem `fullAccess`; the bridge refuses unsaved projects and shared locations and keeps the per-file UXP and Node checks. See [0.4.22](docs/release/candidate-0.4.22.md).

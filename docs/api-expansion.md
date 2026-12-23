@@ -32,9 +32,7 @@ choices supplied by the caller; the bridge does not silently suppress dialogs.
 
 Native AE import may involve Dynamic Link, Adobe processes and dialogs. This
 adapter does not launch/call the AE MCP server. Input file authorization does not
-sandbox Adobe's own resolution of linked media inside a project. Imports receive
-no automatic asset/sequence edit ownership; duplicate or explicitly authorize a
-sequence separately. False/rejected imports can leave partial contents.
+sandbox Adobe's own resolution of linked media inside a project. False/rejected imports can leave partial contents.
 
 Project jobs refuse to start while a known native project job is running. While
 one runs, other native/legacy bridge writes are blocked; context, job and reference

@@ -64,7 +64,7 @@ export function createCapabilityIndex({ members, classes, workflows, articles, d
   const rank = { workflow: 1.35, tool: 1.15, api: 1, class: 0.85, manual: 0.75 };
 
   function workflowRoutes(item, hostVersion) {
-    return [...item.exposedTools, ...(item.panelOnlyTools ?? [])].map(name => toolRoute(name, hostVersion));
+    return item.exposedTools.map(name => toolRoute(name, hostVersion));
   }
 
   function summarize({ id, type, item, tool }, hostVersion) {

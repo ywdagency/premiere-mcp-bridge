@@ -1,11 +1,12 @@
 # Release verification and maintenance
 
-The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18). It brings the full Premiere MCP command set to the Codex chat in the Premiere panel on macOS. See [companion setup](../installation.md#enable-project-chat-on-macos) and [verification](candidate-0.4.18.md).
+The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridge/releases/tag/v0.4.18). It brings the full Premiere MCP command set to the Codex chat in the Premiere panel on macOS. See [verification](candidate-0.4.18.md).
 
 ## Evidence
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.25](candidate-0.4.25.md) | Unpublished: direct edits of original sequences, status-only panel, no chat or update check |
 | [0.4.24](candidate-0.4.24.md) | Unpublished: animated subtitles and clip animation |
 | [0.4.23](candidate-0.4.23.md) | Unpublished: named editing tools |
 | [0.4.22](candidate-0.4.22.md) | Unpublished: file access follows the open project folder |

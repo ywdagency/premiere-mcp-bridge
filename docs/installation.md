@@ -81,16 +81,6 @@ Use a new clone of the exact v0.4.18 tag and the same onboard --release validati
 
 Published previews up to 0.4.18 use a picked folder. From 0.4.22 there is no picker: Adobe asks you to accept full filesystem access when the package is installed or updated, the old folder token is removed, and file access follows the open project's folder.
 
-## Enable project chat on macOS
-
-Install ChatGPT for macOS with the bundled Codex CLI and sign in to Codex. From the matching source checkout, run:
-
-```sh
-npm run chat:install
-```
-
-This registers a local background companion for the current macOS user and uses the checkout as its source. Keep the checkout at that path while the companion is registered. To update a managed companion, finish the current reply and run this command from the matching new checkout. It restarts the local chat helper and preserves its history and configured Codex executable. Open Premiere MCP Bridge and a saved project. Codex is the default, and Claude Code requires its local CLI and explicit Connect in Settings. See [chat verification](release/candidate-0.4.18.md) and [what the companion sends and stores](../SECURITY.md#data-handling).
-
 ## Clients and first read
 
 Codex is the default. `--read-only` omits native writes for the first connection.

@@ -192,24 +192,20 @@
         "premiere_api_load_text",
         "premiere_api_apply_actions",
         "premiere_api_start_job",
-        "premiere_api_get_job"
-      ],
-      "panelOnlyTools": [
-        "premiere_read_clip_transcript"
+        "premiere_api_get_job",
+        "premiere_get_clip_transcript"
       ],
       "implementation": "routed",
       "nativeVerification": "Existing words and segments verified on Premiere 26.5. Generation and import lack a recorded native success.",
-      "missing": "Adobe exposes generation from 26.5. Import and generation target the clip source and respect source-ownership restrictions. These commands do not create a caption track.",
+      "missing": "Adobe exposes generation from 26.5. Import and generation change the clip's source item, which other sequences may share. These commands do not create a caption track.",
       "report": "docs/live-verification-26.5.md"
     },
     {
       "id": "silence-and-audio-levels",
       "title": "Find silence and cut pauses",
       "steps": [
-        { "tool": "premiere_list_audio_clips", "purpose": "Read the active audio clip locator and its source and timeline ranges." },
-        { "tool": "premiere_read_clip_transcript", "purpose": "Read existing word timestamps, map source gaps to timeline ticks and stop if the transcript or timing cannot support the cut." },
-        { "tool": "premiere_prepare_working_copy", "purpose": "For a requested edit, prepare or reuse the chat's verified WORK and retained BACKUP." },
-        { "tool": "premiere_apply_working_cuts", "purpose": "Submit explicit nonoverlapping frame-aligned ranges on supported synchronized 1x clips. Read back WORK to verify the cut." }
+        { "tool": "premiere_get_clip_transcript", "purpose": "Read existing word timestamps with timeline ticks. Stop if the clip has no transcript." },
+        { "tool": "premiere_cut_ranges", "purpose": "Remove explicit frame-aligned ranges across all tracks. Read the timeline back to verify the cut." }
       ],
       "aliases": [
         "ripple delete silence",
@@ -225,20 +221,15 @@
         "SequenceEditor#createRemoveItemsAction"
       ],
       "exposedTools": [
+        "premiere_get_clip_transcript",
+        "premiere_cut_ranges",
+        "premiere_split_clips",
         "premiere_api_read",
-        "premiere_api_apply_actions",
-        "premiere_move_clip",
-        "premiere_trim_clip"
-      ],
-      "panelOnlyTools": [
-        "premiere_list_audio_clips",
-        "premiere_read_clip_transcript",
-        "premiere_prepare_working_copy",
-        "premiere_apply_working_cuts"
+        "premiere_api_apply_actions"
       ],
       "implementation": "partial",
-      "nativeVerification": "Frame-aligned cuts derived from an existing word transcript and follow-up edits on one WORK were verified locally.",
-      "missing": "The panel cut tool takes explicit ranges on supported synchronized clips. Transcript gaps are not acoustic measurements. The audited Premiere DOM does not expose an equivalent native audio level analysis or acoustic ripple command.",
+      "nativeVerification": "Not verified in Premiere for premiere_cut_ranges.",
+      "missing": "The cut tool takes explicit ranges on 1x clips. Transcript gaps are not acoustic measurements. The audited Premiere DOM does not expose an equivalent native audio level analysis or acoustic ripple command.",
       "report": "docs/release/candidate-0.4.20.md"
     },
     {
@@ -258,7 +249,7 @@
       ],
       "implementation": "routed",
       "nativeVerification": "No recorded successful native job.",
-      "missing": "The job consumes a selection and the bridge requires an active editable WORK sequence. Choose the operation deliberately."
+      "missing": "The job consumes a selection and the bridge requires an active sequence. Choose the operation deliberately."
     },
     {
       "id": "sequence-frame-preview",

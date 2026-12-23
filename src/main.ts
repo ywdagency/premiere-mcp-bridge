@@ -7,8 +7,6 @@ import { PremiereControl } from './premiere-control';
 import { PLUGIN_VERSION } from './identity';
 import { describeFileAccess } from './file-access';
 import { openProjectFolder } from './project-root';
-import { ProjectChatPanel, ChatFolder } from './project-chat';
-import { UpdateChecker } from './updates';
 
 declare function require(name: string): any;
 interface ProjectFolder extends UxpFolder {
@@ -23,99 +21,45 @@ interface MediaEntry extends UxpFile {
   getEntries(): Promise<MediaEntry[]>;
 }
 const ppro = require('premierepro') as Premiere.premierepro;
-const { entrypoints, storage, host, versions, shell } = require('uxp');
+const { entrypoints, storage, host, versions } = require('uxp');
 const fs = storage.localFileSystem;
 let connected = false;
 let connectionEnabled = true;
 let restarting = false;
 let activityText = 'Starting…';
-let wired = false;
 let connectionGeneration = 0;
 let connectionError = '';
-let chatNotice = '';
+let working = '';
+let workingTimer: ReturnType<typeof setTimeout> | undefined;
 const mediaExtension =
   /\.(mp4|mov|mxf|avi|mkv|webm|mp3|wav|aif|aiff|flac|m4a|aac|jpg|jpeg|png|tif|tiff|webp|bmp|psd)$/i;
-let localPreferences: Storage | undefined;
-try { if (typeof localStorage !== 'undefined') localPreferences = localStorage; } catch { /* Optional storage. */ }
 // Drop the folder token saved by releases that used a folder picker.
-try { localPreferences?.removeItem('premiere-mcp-media-folder'); } catch { /* Optional storage. */ }
-const updates = new UpdateChecker({
-  installedVersion: PLUGIN_VERSION, hostVersion: host.version, storage: localPreferences,
-  fetcher: typeof fetch === 'function' ? fetch : undefined, onChange: render,
-});
-const projectChat = new ProjectChatPanel(
-  async () => (await (await fs.getDataFolder()).getEntries()).find(
-    (entry: { name: string; isFolder?: boolean }) => entry.name === 'mcp-bridge' && entry.isFolder,
-  ) as ChatFolder | undefined,
-  async () => {
-    const project = await ppro.Project.getActiveProject();
-    if (!project?.path) return undefined;
-    const sequence = await project.getActiveSequence();
-    return { id: project.guid.toString(), path: project.path, name: project.name, sequence: sequence?.name };
-  },
-  () => connected && connectionEnabled,
-  () => auto.session,
-  notice => {
-    if (notice === chatNotice) return;
-    chatNotice = notice;
-    renderBridgeStatus();
-  },
-  localPreferences,
-);
-let openingVersion = false;
-let versionOpenFailed = false;
-const feedbackCleanup: Array<() => void> = [];
-
-function renderBridgeStatus(): void {
-  const strip = document.getElementById('chat-bridge-status');
-  const label = document.getElementById('chat-bridge-status-label');
-  if (!strip || !label) return;
-  const state = !connectionEnabled || connectionError ? 'offline'
-    : restarting || !connected || chatNotice ? 'pending' : 'connected';
-  const text = !connectionEnabled ? 'Bridge stopped'
-    : connectionError || (restarting ? activityText : !connected ? 'Waiting for agent'
-      : chatNotice ? 'Bridge connected. ' + chatNotice : 'Bridge connected');
-  if (strip.getAttribute('data-state') !== state) strip.setAttribute('data-state', state);
-  if (label.textContent !== text) label.textContent = text;
-}
+try { if (typeof localStorage !== 'undefined') localStorage.removeItem('premiere-mcp-media-folder'); } catch { /* Optional storage. */ }
 
 function render(): void {
-  const connection = document.getElementById('toggle-connection');
-  if (connection) {
-    connection.textContent = connectionEnabled ? 'Stop' : 'Launch';
-    const label = document.getElementById('connection-label');
-    if (label) label.textContent = connection.textContent;
-    const control = document.getElementById('connection-control');
-    if (control) control.className = connectionEnabled ? 'action stop' : 'action launch';
-    const hint = connectionEnabled ? 'Pause the agent connection.' : 'Resume the agent connection.';
-    connection.setAttribute('title', hint);
-    connection.setAttribute('aria-label', `${connection.textContent}. ${hint}`);
-  }
-  const reload = document.getElementById('reload-bridge') as HTMLButtonElement | null;
-  if (reload) {
-    reload.disabled = restarting;
-    reload.setAttribute('aria-busy', String(restarting));
-    reload.setAttribute('title', 'Restart the bridge connection. Premiere stays open.');
-  }
-  const reloadControl = document.getElementById('reload-control');
-  if (reloadControl) reloadControl.className = restarting ? 'action reload disabled' : 'action reload';
-  renderBridgeStatus();
-  const version = document.getElementById('plugin-version');
-  if (version) {
-    const indicator = updates.indicator;
-    version.textContent = openingVersion ? 'Opening…' : versionOpenFailed ? 'Try again' : `v${PLUGIN_VERSION}`;
-    version.setAttribute('aria-busy', String(openingVersion));
-    version.setAttribute('data-open', versionOpenFailed ? 'error' : 'ready');
-    version.setAttribute('data-update', indicator.state);
-    version.setAttribute('href', indicator.url);
-    const versionHint = versionOpenFailed ? 'Could not open GitHub. Click to try again.' : indicator.title;
-    version.setAttribute('title', versionHint);
-    version.setAttribute('aria-label', `Plugin version ${PLUGIN_VERSION}. ${versionHint}`);
-  }
+  const strip = document.getElementById('bridge-status');
+  const label = document.getElementById('bridge-status-label');
+  if (!strip || !label) return;
+  const [state, text] = !connectionEnabled ? ['offline', 'Stopped']
+    : connectionError ? ['offline', connectionError]
+      : restarting ? ['pending', activityText]
+        : !connected ? ['pending', 'Waiting for agent']
+          : working ? ['working', working] : ['connected', 'Connected'];
+  if (strip.getAttribute('data-state') !== state) strip.setAttribute('data-state', state);
+  if (label.textContent !== text) label.textContent = text;
+  strip.setAttribute('title', `Premiere MCP Bridge ${PLUGIN_VERSION}`);
+}
+// Commands often finish within milliseconds; keep the label long enough to read.
+function showActivity(command: { readOnly: boolean } | undefined): void {
+  if (workingTimer !== undefined) clearTimeout(workingTimer);
+  workingTimer = undefined;
+  if (command) working = command.readOnly ? 'Reading project…' : 'Editing…';
+  else workingTimer = setTimeout(() => { working = ''; workingTimer = undefined; render(); }, 1500);
+  render();
 }
 function report(_message: string, failed = false): void {
   if (failed) {
-    connectionError = 'Connection unavailable. Press Reload.';
+    connectionError = 'No connection. Use Reload in the plugin menu.';
     auto.lost();
     connected = false;
   }
@@ -232,7 +176,6 @@ const api = new PremiereApi(
     path: resolveApiPath,
     readText: readApiText,
   },
-  control,
 );
 const bridge = new UxpBridge(
   {
@@ -240,7 +183,6 @@ const bridge = new UxpBridge(
     name: host.name,
     version: host.version,
     uxpVersion: versions.uxp,
-    getUpdateStatus: () => updates.diagnostics,
     getFileAccess: async (includePath) => {
       try {
         return describeFileAccess(await projectFolder(), includePath);
@@ -256,6 +198,7 @@ const bridge = new UxpBridge(
   report,
   control,
   api,
+  showActivity,
 );
 
 const auto = new AutoConnection(
@@ -280,6 +223,7 @@ async function startBridge(activity: string): Promise<void> {
   connected = false;
   auto.stop();
   restarting = true;
+  working = '';
   activityText = activity;
   connectionError = '';
   render();
@@ -301,107 +245,13 @@ function disconnect(): void {
   connectionError = '';
   render();
 }
-function wire(): void {
-  if (wired) {
-    render();
-    return;
-  }
-  wired = true;
-  if (typeof document.createElement === 'function') projectChat.start();
-  wireAction('toggle-connection', 'connection-control', () => {
-    if (connectionEnabled) disconnect();
-    else void connect();
-  });
-  wireAction('reload-bridge', 'reload-control', () => void reloadBridge(), () => !restarting);
-  const bridgeStatus = document.getElementById('chat-bridge-status');
-  const enableBridgeTooltip = () => bridgeStatus?.setAttribute('data-dismissed', 'false');
-  bridgeStatus?.addEventListener('mouseenter', enableBridgeTooltip);
-  bridgeStatus?.addEventListener('focus', enableBridgeTooltip);
-  bridgeStatus?.addEventListener('keydown', event => {
-    if (event.key === 'Escape') bridgeStatus.setAttribute('data-dismissed', 'true');
-  });
-  const version = document.getElementById('plugin-version');
-  const versionFeedback = wireFeedback(version, version, () => !openingVersion);
-  version?.addEventListener('click', event => {
-    event.preventDefault();
-    if (openingVersion) return;
-    versionFeedback();
-    void openVersion();
-  });
-  version?.addEventListener('keydown', event => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      if (!openingVersion) { versionFeedback(); void openVersion(); }
-    }
-  });
-  render();
-}
-async function openVersion(): Promise<void> {
-  if (openingVersion) return;
-  openingVersion = true;
-  versionOpenFailed = false;
-  render();
-  const indicator = updates.indicator;
-  try {
-    const result = await shell.openExternal(indicator.url,
-      indicator.state === 'neutral' ? 'Open the Premiere MCP Bridge repository in your browser.' : 'Open the Premiere MCP Bridge update release in your browser.');
-    if (result !== '') throw new Error('Browser did not open.');
-  } catch {
-    versionOpenFailed = true;
-  } finally { openingVersion = false; render(); }
-}
-// Style the opaque face explicitly: native UXP button skins sit underneath it.
-function wireFeedback(button: HTMLElement | null, control: HTMLElement | null, enabled: () => boolean): () => void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const release = () => control?.setAttribute('data-pressed', 'false');
-  control?.addEventListener('mouseenter', () => control.setAttribute('data-hover', 'true'));
-  control?.addEventListener('mouseleave', () => { control.setAttribute('data-hover', 'false'); release(); });
-  control?.addEventListener('mousedown', event => {
-    if (enabled() && (event.button === undefined || event.button === 0)) control.setAttribute('data-pressed', 'true');
-  });
-  control?.addEventListener('mouseup', release);
-  control?.addEventListener('pointercancel', release);
-  button?.addEventListener('focus', () => control?.setAttribute('data-focus', 'true'));
-  button?.addEventListener('blur', () => { control?.setAttribute('data-focus', 'false'); release(); });
-  button?.addEventListener('keydown', event => {
-    if (enabled() && (event.key === 'Enter' || event.key === ' ')) control?.setAttribute('data-pressed', 'true');
-    if (event.key === 'Escape') release();
-  });
-  button?.addEventListener('keyup', release);
-  feedbackCleanup.push(() => { if (timer !== undefined) clearTimeout(timer); release(); control?.setAttribute('data-clicked', 'false'); });
-  return () => {
-    release();
-    if (timer !== undefined) clearTimeout(timer);
-    control?.setAttribute('data-clicked', 'true');
-    timer = setTimeout(() => { timer = undefined; control?.setAttribute('data-clicked', 'false'); }, 180);
-  };
-}
-function wireAction(buttonId: string, controlId: string, action: () => void, enabled = () => true): void {
-  const button = document.getElementById(buttonId);
-  const control = document.getElementById(controlId);
-  const clicked = wireFeedback(button, control, enabled);
-  const activate = () => {
-    if (!enabled()) return;
-    button?.focus?.();
-    clicked();
-    action();
-  };
-  control?.addEventListener('click', activate);
-  button?.addEventListener('click', event => {
-    event?.stopPropagation();
-    activate();
-  });
-}
 entrypoints.setup({
   plugin: {
     create() {
-      updates.start();
       void connect();
     },
     destroy() {
-      feedbackCleanup.forEach(cleanup => cleanup());
-      updates.stop();
-      projectChat.stop();
+      if (workingTimer !== undefined) clearTimeout(workingTimer);
       connectionGeneration++;
       connectionEnabled = false;
       connected = false;
@@ -414,5 +264,5 @@ entrypoints.setup({
     disconnectReadOnlyMcp: disconnect,
     reloadBridge,
   },
-  panels: { premiereAutoEditorPanel: { create: wire, show: render } },
+  panels: { premiereAutoEditorPanel: { create: render, show: render } },
 });

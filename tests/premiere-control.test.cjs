@@ -16,17 +16,17 @@ function target(f, sequence) {
     expectedStartTicks: s.start.ticks, expectedEndTicks: s.end.ticks, expectedInTicks: s.sourceIn.ticks, expectedOutTicks: s.sourceOut.ticks });
 }
 
-test('creation and duplication grant only new sequence IDs; source edits stay protected', async () => {
+test('the original sequence is edited directly, without a copy, backup or permission', async () => {
   const f = controlFixture(), control = new PremiereControl(f.host);
-  await assert.rejects(control.execute('move_clip', { ...target(f, f.source), newStartTicks: String(5n * TPS) }, deadline()), { code: 'SOURCE_SEQUENCE_PROTECTED' });
+  const moved = await control.execute('move_clip', { ...target(f, f.source), newStartTicks: String(5n * TPS) }, deadline());
+  assert.equal(moved.timelineStartTicks, String(5n * TPS));
+  assert.equal(moved.sequence.id, f.source.guid);
+  assert.equal(f.sequences.length, 1);
   const copy = await working(f, control);
   assert.equal(copy.name, 'Working copy');
-  assert.equal(control.mayEdit(f.project.guid, copy.guid), true);
-  assert.equal(control.mayEdit(f.project.guid, f.source.guid), false);
   const created = await control.execute('create_sequence', args(f, { name: 'Empty sequence' }), deadline());
-  assert.equal(created.editable, true);
   assert.equal(created.saved, false);
-  assert.equal(f.source.name, 'Source');
+  assert.deepEqual(control.capabilities(), { writesEnabled: true, fileRoot: 'active-project' });
 });
 
 test('move preserves source offsets, duration and the original timeline', async () => {

@@ -27,7 +27,7 @@ test("exhaustive expansion matrix stays aligned with the catalog, routes, versio
     for (const id of workflow.members) assert.ok(matrix.members.some(m => m.id === id));
     for (const route of workflow.exposedTools) assert.ok(routes.has(route));
     for (const step of workflow.steps ?? []) {
-      assert.ok([...workflow.exposedTools, ...(workflow.panelOnlyTools ?? [])].includes(step.tool));
+      assert.ok(workflow.exposedTools.includes(step.tool));
       assert.ok(step.purpose);
       if (step.memberId) assert.ok(workflow.members.includes(step.memberId));
     }

@@ -33,7 +33,7 @@ const DEDICATED: Record<string, string> = {
   'Project#createSequence': 'premiere_create_sequence',
   'Project#createSequenceFromMedia': 'premiere_sequence_from_media',
   'Project#createSequenceWithPresetPath': 'premiere_sequence_from_preset',
-  'Project#deleteSequence': 'premiere_delete_working_sequence',
+  'Project#deleteSequence': 'premiere_delete_sequence',
   'Project#openSequence': 'premiere_open_sequence',
   'Project#setActiveSequence': 'premiere_open_sequence',
   'Project#importFiles': 'premiere_import_media',

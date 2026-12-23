@@ -168,7 +168,7 @@ export function coverage({ hostVersion } = {}) {
     })),
     limitations: [
       'Only Adobe Premiere DOM API is executable. General UXP JavaScript, shell, network, UI DOM and arbitrary code are excluded.',
-      'Native timeline writes require bridge-created working sequences or explicit verified-backup authorization. Shared source media and retained backups remain protected.',
+      'Native writes work on any sequence and project item in the active project. There are no bridge backups or permissions; undo in Premiere where the action supports it.',
       'Callback/lifetime APIs use bridge-owned transactions, selections and events. New named import/close/growing-media adapters remain pending live verification; callback alternatives are labeled separately.',
       'API presence is probed at runtime. Newer documented APIs may not exist in the installed Premiere.',
       'Native Promise success does not guarantee queued AME rendering is finished.',

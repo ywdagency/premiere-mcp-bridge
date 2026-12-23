@@ -117,19 +117,18 @@ function fixture({ linked = false } = {}) {
   const apiHost = { module, version: '26.5.0', getActiveProject: async () => project, writesEnabled: () => true,
     path: async (p) => (p === '.' ? '/root' : '/root/' + p) };
   const control = new PremiereControl(host);
-  const api = new PremiereApi(apiHost, control);
-  const commands = new TimelineCommands(apiHost, control, api);
+  const api = new PremiereApi(apiHost);
+  const commands = new TimelineCommands(apiHost, api);
   const v = video[0], a = audio[0];
   const layout = () => all().map((t) => t.clips.slice().sort((x, y) => (x.start < y.start ? -1 : 1))
     .map((c) => `${c.start}-${c.end}@${c.sourceIn}`));
-  const own = () => control.markWorking(project, sequence);
   const args = (extra = {}) => ({ projectId: 'project-1', sequenceId: 'seq-1', operationId: randomUUID(), ...extra });
   const run = (name, extra) => commands[name](args(extra), Date.now() + 10000);
   const locator = (track, index) => { const c = track.clips.slice().sort((x, y) => (x.start < y.start ? -1 : 1))[index];
     return { trackType: track.type, trackIndex: track.index, clipIndex: index, expectedProjectItemId: c.id,
       expectedStartTicks: String(c.start), expectedEndTicks: String(c.end) }; };
   const addVideoTrack = () => { const t = makeTrack('video', video.length); video.push(t); return t; };
-  return { addVideoTrack, component, commands, v, a, clip, layout, own, run, args, locator, sequence, project, control, api, transactions, markers, module, host, apiHost,
+  return { addVideoTrack, component, commands, v, a, clip, layout, run, args, locator, sequence, project, control, api, transactions, markers, module, host, apiHost,
     selected: () => selected };
 }
 
@@ -140,14 +139,14 @@ function pair(f, start, end, sourceIn = 1000, id = 'media') {
 
 for (const linked of [false, true]) {
   test(`split_clips cuts video and audio with exact source times (${linked ? 'linked' : 'unlinked'} copies)`, async () => {
-    const f = fixture({ linked }); pair(f, 0, 100); f.own();
+    const f = fixture({ linked }); pair(f, 0, 100);
     const result = await f.run('splitClips', { timeTicks: '40' });
     assert.equal(result.splitClips, 2);
     assert.deepEqual(f.layout(), [['0-40@1000', '40-100@1040'], ['0-40@1000', '40-100@1040']]);
   });
 
   test(`cut_ranges removes ranges on all tracks and closes gaps (${linked ? 'linked' : 'unlinked'} copies)`, async () => {
-    const f = fixture({ linked }); pair(f, 0, 100); pair(f, 100, 200, 2000, 'second'); f.own();
+    const f = fixture({ linked }); pair(f, 0, 100); pair(f, 100, 200, 2000, 'second');
     const result = await f.run('cutRanges', { closeGaps: true,
       ranges: [{ startTicks: '150', endTicks: '170' }, { startTicks: '20', endTicks: '40' }] });
     assert.equal(result.removedTicks, '40');
@@ -160,22 +159,18 @@ test('cut_ranges handles offset linked audio (J cut) without overwriting materia
   const f = fixture({ linked: true });
   const video = f.clip(f.v, 50, 150, { sourceIn: 1000 });
   f.clip(f.a, 0, 150, { sourceIn: 950, link: video.link });
-  f.own();
   await f.run('cutRanges', { closeGaps: false, ranges: [{ startTicks: '90', endTicks: '100' }] });
   assert.deepEqual(f.layout(), [['50-90@1000', '100-150@1050'], ['0-90@950', '100-150@1050']]);
 });
 
 test('split_clips can be limited to one track even when Premiere copies the linked item', async () => {
-  const f = fixture({ linked: true }); pair(f, 0, 100); f.own();
+  const f = fixture({ linked: true }); pair(f, 0, 100);
   await f.run('splitClips', { timeTicks: '50', trackType: 'audio', trackIndex: 0 });
   assert.deepEqual(f.layout(), [['0-100@1000'], ['0-50@1000', '50-100@1050']]);
 });
 
-test('timeline writes refuse a source sequence, stale locators, bad ranges and transitions', async () => {
+test('timeline writes refuse stale locators, bad ranges and transitions', async () => {
   const f = fixture(); pair(f, 0, 100);
-  await assert.rejects(f.run('splitClips', { timeTicks: '40' }), { code: 'SOURCE_SEQUENCE_PROTECTED' });
-  await assert.rejects(f.run('addMarker', { name: 'x', startTicks: '0' }), { code: 'SOURCE_SEQUENCE_PROTECTED' });
-  f.own();
   await assert.rejects(f.run('removeClips', { ripple: false, clips: [{ ...f.locator(f.v, 0), expectedEndTicks: '90' }] }), { code: 'CLIP_CHANGED' });
   await assert.rejects(f.run('splitClips', { timeTicks: '45' }), { code: 'TIME_NOT_ON_FRAME' });
   await assert.rejects(f.run('cutRanges', { closeGaps: true, ranges: [{ startTicks: '10', endTicks: '30' }, { startTicks: '20', endTicks: '40' }] }),
@@ -189,7 +184,7 @@ test('timeline writes refuse a source sequence, stale locators, bad ranges and t
 });
 
 test('a failure after the first write is reported as a partial edit', async () => {
-  const f = fixture(); pair(f, 0, 100); f.own();
+  const f = fixture(); pair(f, 0, 100);
   const execute = f.project.executeTransaction;
   let count = 0;
   f.project.executeTransaction = (cb, label) => (++count === 2 ? false : execute(cb, label));
@@ -197,7 +192,7 @@ test('a failure after the first write is reported as a partial edit', async () =
 });
 
 test('clip, effect, parameter and transition tools change only the located clip', async () => {
-  const f = fixture(); pair(f, 0, 100); f.own();
+  const f = fixture(); pair(f, 0, 100);
   const at = () => f.locator(f.v, 0);
   assert.deepEqual(await f.run('setClipState', { ...at(), enabled: false, name: 'Intro' }),
     { projectId: 'project-1', sequenceId: 'seq-1', enabled: false, name: 'Intro', saved: false });
@@ -222,7 +217,7 @@ test('clip, effect, parameter and transition tools change only the located clip'
 });
 
 test('markers, tracks, selection and playhead tools round-trip', async () => {
-  const f = fixture(); pair(f, 0, 100); f.own();
+  const f = fixture(); pair(f, 0, 100);
   await f.run('addMarker', { name: 'Hook', startTicks: '10', comments: 'c', colorIndex: 3 });
   const [row] = (await f.run('listMarkers', {})).markers;
   assert.deepEqual([row.name, row.startTicks, row.colorIndex], ['Hook', '10', 3]);
@@ -244,7 +239,7 @@ test('markers, tracks, selection and playhead tools round-trip', async () => {
 });
 
 test('new contracts validate clip rows, ranges and values in UXP and are dispatched', async () => {
-  const f = fixture(); pair(f, 0, 100); f.own();
+  const f = fixture(); pair(f, 0, 100);
   const base = f.args();
   assert.throws(() => validateArgs('cut_ranges', { ...base, closeGaps: true, ranges: [] }), { code: 'INVALID_REQUEST' });
   assert.throws(() => validateArgs('remove_clips', { ...base, ripple: true, clips: [{ trackType: 'video' }] }), { code: 'INVALID_REQUEST' });
@@ -259,15 +254,6 @@ test('new contracts validate clip rows, ranges and values in UXP and are dispatc
   assert.equal(written.readOnly, false);
 });
 
-test('every timeline edit is covered by the chat backup protection', async () => {
-  const { readFile } = require('node:fs/promises');
-  const scope = await readFile(require('node:path').join(__dirname, '..', 'mcp', 'chat-native-scope.mjs'), 'utf8');
-  const { TIMELINE } = { TIMELINE: COMMAND_LIST.filter((c) => !c.readOnly && c.fields.sequenceId) };
-  for (const { command } of TIMELINE)
-    if (!['duplicate_sequence', 'open_sequence', 'set_playhead', 'set_selection', 'revoke_sequence_authorization'].includes(command) && !command.startsWith('export_') &&
-        !command.startsWith('api_') && !['save_project', 'save_project_as', 'close_sequence'].includes(command))
-      assert.ok(scope.includes(`'${command}'`), command);
-});
 
 function withProject(f) {
   const media = { name: 'take.mov', getId: () => 'media', kind: 'clip' };
@@ -283,7 +269,7 @@ function withProject(f) {
 }
 
 test('item info, transcript and add_clip use exact project item IDs', async () => {
-  const f = fixture(); f.own(); const { media } = withProject(f);
+  const f = fixture(); const { media } = withProject(f);
   const info = await f.run('getItemInfo', { itemId: 'media' });
   assert.equal(info.offline, false);
   assert.equal('mediaPath' in info, false);
@@ -325,7 +311,7 @@ test('export commands go through the adapter with checked project paths', async 
 });
 
 test('sequence settings, range and graphic template are applied and read back', async () => {
-  const f = fixture(); f.own();
+  const f = fixture();
   let stored = { width: 1920, height: 1080, fps: 25 };
   const settingsOf = (s) => ({ state: s,
     getVideoFrameRect: async () => ({ width: s.width, height: s.height }), setVideoFrameRect: async (r) => { s.width = r.width; s.height = r.height; },
@@ -373,7 +359,7 @@ function withTemplate(f, { defaultLength = 200n, shift = false, locked = false }
 const CAPTIONS = [{ startTicks: '0', endTicks: '30', text: 'One' }, { startTicks: '40', endTicks: '90', text: 'Two' }];
 
 test('add_captions places, trims and fills one template per row without touching other tracks', async () => {
-  const f = fixture(); pair(f, 0, 100); f.own(); const t = withTemplate(f);
+  const f = fixture(); pair(f, 0, 100); const t = withTemplate(f);
   const result = await f.run('addCaptions', { path: 'titles/sub.mogrt', videoTrackIndex: 1, captions: CAPTIONS, fontName: 'Inter-Bold', fontSize: 60 });
   assert.deepEqual([result.added, result.nextRow, result.textParam], [2, null, 'Title']);
   assert.deepEqual(t.inserts, [['/root/titles/sub.mogrt', '0', 1, -1], ['/root/titles/sub.mogrt', '40', 1, -1]]);
@@ -391,7 +377,7 @@ test('add_captions places, trims and fills one template per row without touching
 });
 
 test('add_captions stops between rows near the deadline and reports partial failures', async () => {
-  const f = fixture(); f.own(); const t = withTemplate(f);
+  const f = fixture(); const t = withTemplate(f);
   const slow = await f.commands.addCaptions(f.args({ path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }), Date.now() + 3000);
   assert.deepEqual([slow.added, slow.nextRow], [1, 1]);
   assert.equal(t.track.clips.length, 1);
@@ -399,19 +385,17 @@ test('add_captions stops between rows near the deadline and reports partial fail
   assert.equal(rest.added, 1);
 
   const g = fixture(); pair(g, 0, 100); withTemplate(g, { shift: true });
-  await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }), { code: 'SOURCE_SEQUENCE_PROTECTED' });
-  g.own();
   await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: [{ startTicks: '5', endTicks: '30', text: 'x' }] }),
     { code: 'TIME_NOT_ON_FRAME' });
   await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }),
     (e) => e.code === 'OPERATION_OUTCOME_UNKNOWN' && /changed other clips/.test(e.message));
-  const h = fixture(); h.own(); withTemplate(h, { locked: true });
+  const h = fixture(); withTemplate(h, { locked: true });
   await assert.rejects(h.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS, fontSize: 20 }),
     (e) => e.code === 'OPERATION_OUTCOME_UNKNOWN' && /font size/.test(e.message));
 });
 
 test('animate_clip writes exact keyframes, easing and refuses silent replacement', async () => {
-  const f = fixture(); const c = f.clip(f.v, 50, 150); f.own();
+  const f = fixture(); const c = f.clip(f.v, 50, 150);
   f.module.PointF = class { constructor(x, y) { this.x = x; this.y = y; } };
   f.module.Constants.InterpolationMode = { LINEAR: 0, BEZIER: 5, HOLD: 4 };
   const make = (name, value) => ({ name, value, varying: false, keys: [] });

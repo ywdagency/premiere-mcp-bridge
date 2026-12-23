@@ -183,10 +183,9 @@ function apiFixture() {
     },
     readText: async () => 'x'.repeat(20000),
   };
-  const api = new PremiereApi(apiHost, control);
+  const api = new PremiereApi(apiHost);
   async function working() {
     const seq = prepareSequence(f.sequence(`Working ${++sequenceSerial}`));
-    control.markWorking(f.project, seq);
     return seq;
   }
   async function context(seq = f.source) {

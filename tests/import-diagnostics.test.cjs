@@ -42,15 +42,13 @@ async function setup(t) {
   };
 }
 
-test('ten-file import is called once, registers assets and replays durably without host access', async t => {
+test('ten-file import is called once, and replays durably without host access', async t => {
   const s = await setup(t);
   const result = await s.bridge.call('import_media', s.args);
   assert.deepEqual(result.imported, s.args.paths);
   assert.equal(result.saved, false);
   assert.equal(s.counts.native, 1);
-  assert.equal(s.counts.paths, 10);
   assert.equal(s.counts.resolve, 1);
-  assert.equal(s.f.api.ownedAssets.size, 10);
   const counts = { ...s.counts };
   await s.restart();
   s.f.host.getActiveProject = async () => assert.fail('Recovery must use the receipt');
@@ -61,9 +59,6 @@ test('ten-file import is called once, registers assets and replays durably witho
 
 test('staged exceptions survive dispatcher, receipt, IPC and repeated recovery with zero re-execution', async t => {
   const cases = [
-    ['snapshot root', 'preparation', 'snapshot_root', false, (s, e) => { s.f.project.getRootItem = async () => { throw e; }; }],
-    ['snapshot IDs', 'preparation', 'snapshot_ids', false, (s, e) => { s.f.media.getId = () => { throw e; }; }],
-    ['snapshot paths', 'path_validation', 'snapshot_paths', false, (s, e) => { s.f.apiHost.path = async () => { throw e; }; }],
     ['media resolver', 'path_validation', 'resolve_media', false, (s, e) => { s.f.host.resolveMedia = async () => { throw e; }; }],
     ['root cast argument', 'preparation', 'cast_import_root', false, (s, e) => { s.f.host.projectItem = () => { throw e; }; }],
     ['native method lookup', 'preparation', 'import_method', false, (s, e) => {
@@ -71,19 +66,6 @@ test('staged exceptions survive dispatcher, receipt, IPC and repeated recovery w
     }],
     ['native throw', 'native_import', 'import_files', true, (s, e) => { s.f.project.importFiles = () => { s.counts.native++; throw e; }; }],
     ['native rejection', 'native_import', 'import_files', true, (s, e) => { s.f.project.importFiles = async () => { s.counts.native++; throw e; }; }],
-    ['capture enumeration', 'result_registration', 'capture_items', true, (s, e) => {
-      const get = s.f.root.getItems; s.f.root.getItems = async () => { if (s.counts.native) throw e; return get(); };
-    }],
-    ['capture identity', 'result_registration', 'capture_identity', true, (s, e) => {
-      const call = s.f.project.importFiles; s.f.project.importFiles = async (...args) => {
-        await call(...args); s.f.root.items.at(-1).getId = () => { throw e; }; return true;
-      };
-    }],
-    ['capture media path', 'result_registration', 'capture_media_path', true, (s, e) => {
-      const call = s.f.project.importFiles; s.f.project.importFiles = async (...args) => {
-        await call(...args); s.f.root.items.at(-1).getMediaFilePath = async () => { throw e; }; return true;
-      };
-    }],
     ['result invalidation', 'result_registration', 'invalidate_handles', true, (s, e) => {
       s.f.api.afterLegacyWrite = () => { throw e; };
     }],

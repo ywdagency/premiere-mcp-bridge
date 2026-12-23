@@ -81,7 +81,7 @@ export const COMMANDS = {
     fields: { ...operation, path: { ...id, max: 1024 },
       compNames: { type: 'names', required: true, min: 1, max: 50 },
       targetBin: { ...id, required: false } },
-    description: 'Start importing exact named compositions from a relative .aep file in the project folder. Optional targetBin is a FolderItem handle; default is the root bin. Returns jobId; poll api_get_job. May invoke Dynamic Link/native dialogs and partially import on failure. Does not launch the AE MCP server, claim imported assets/sequences as editable, or save.',
+    description: 'Start importing exact named compositions from a relative .aep file in the project folder. Optional targetBin is a FolderItem handle; default is the root bin. Returns jobId; poll api_get_job. May invoke Dynamic Link/native dialogs and partially import on failure. Does not launch the AE MCP server or save.',
   },
   import_all_ae_comps: {
     minVersion: '25.6', readOnly: false,
@@ -179,14 +179,14 @@ export const COMMANDS = {
     readOnly: false,
     fields: { ...operation, actions: { type: 'json', required: true } },
     description:
-      'Apply 1–20 documented create*Action descriptors inside one locked undo transaction. Each descriptor has memberId, optional target handle ID, and named parameters. Timeline changes require a bridge working sequence or an explicitly authorized source sequence; retained backups and shared source assets stay protected. Inline TrackItemSelection: {$selection:[clipHandleId]}. Handles in the affected scope expire after a write; reread context. No implicit saves.',
+      'Apply 1–20 documented create*Action descriptors inside one locked undo transaction. Each descriptor has memberId, optional target handle ID, and named parameters. Works on any sequence and project item in the active project. Inline TrackItemSelection: {$selection:[clipHandleId]}. Handles in the affected scope expire after a write; reread context. No implicit saves.',
   },
   api_mutate: {
     minVersion: '25.6',
     readOnly: false,
     fields: { ...operation, ...memberFields },
     description:
-      'Invoke a documented allowlisted direct mutation or assign an owned draft value property. Use api_describe for the exact member policy. Working/explicitly authorized sequence and owned-asset limits, panel toggle, project identity and operation receipt apply. Direct methods may not be undoable. No implicit saves.',
+      'Invoke a documented allowlisted direct mutation or assign an owned draft value property. Use api_describe for the exact member policy. Project identity and operation receipt apply. Direct methods may not be undoable. No implicit saves.',
   },
   api_start_job: {
     minVersion: '25.6',
@@ -211,22 +211,21 @@ export const COMMANDS = {
       items: { type: 'ids', required: true, min: 1, max: 50 },
     },
     description:
-      'Create a new editable working sequence from ClipProjectItem handle IDs. Reads the media assets without changing them. Does not save.',
+      'Create a new sequence from ClipProjectItem handle IDs. Reads the media assets without changing them. Does not save.',
   },
   sequence_from_preset: {
     minVersion: '26.3',
     readOnly: false,
     fields: { ...operation, name: id, path: { ...id, max: 1024 } },
     description:
-      'Create a new editable working sequence from a relative .sqp preset path within the open project folder. Does not save.',
+      'Create a new sequence from a relative .sqp preset path within the open project folder. Does not save.',
   },
-  delete_working_sequence: {
+  delete_sequence: {
     minVersion: '25.6',
     readOnly: false,
-    fields: { ...operation, sequenceId: id, expectedProjectPath: { ...id, max: 4096, required: false },
-      expectedSequenceName: { ...id, max: 256, required: false } },
+    fields: { ...operation, sequenceId: id },
     description:
-      'Delete only a bridge-created working sequence. Refuses source sequences and working sequences with running native jobs. An exact expectedProjectPath additionally requires the project file to match and the sequence to be inactive and unused by other sequences. If also provided, expectedSequenceName must match the preview name. Does not save.',
+      'Delete a sequence from the active project, including an original. Waits for no one: use it only when asked to delete that sequence. Refuses while a native job or render batch uses it. Media files stay on disk. Does not save.',
   },
   save_project: {
     minVersion: '25.6',
@@ -254,7 +253,7 @@ export const COMMANDS = {
     readOnly: true,
     fields: {},
     description:
-      'Read plugin version, write-access state, supported commands, bridge-created working IDs and explicitly authorized sequence IDs. No Premiere changes.',
+      'Read plugin version, write-access state, supported commands and file root. No Premiere changes.',
   },
   get_project: {
     minVersion: '25.6',
@@ -278,7 +277,7 @@ export const COMMANDS = {
       limit: { type: 'integer', min: 1, max: 50 },
     },
     description:
-      "Read a bounded page of the active project's sequences and whether this plugin session may edit them. Does not activate a sequence.",
+      "Read a bounded page of the active project's sequences. Does not activate a sequence.",
   },
   get_sequence_clips: {
     minVersion: '25.6',
@@ -301,7 +300,7 @@ export const COMMANDS = {
       name: { type: 'string', required: true, min: 1, max: 128 },
     },
     description:
-      "Create an empty working sequence using Premiere's default preset. Requires editing enabled in the panel. Does not save the project.",
+      "Create an empty sequence using Premiere's default preset. Requires editing enabled in the panel. Does not save the project.",
   },
   duplicate_sequence: {
     minVersion: '25.6',
@@ -312,20 +311,7 @@ export const COMMANDS = {
       name: { type: 'string', required: true, min: 1, max: 128 },
     },
     description:
-      'Duplicate a sequence into an editable working copy and rename the copy. The source timeline is preserved. Does not save the project.',
-  },
-  authorize_sequence: {
-    minVersion: '25.6', readOnly: false,
-    fields: { ...operation, sequenceId: id, backupSequenceId: id,
-      videoTrackIndex: { type: 'integer', min: 0, max: 127, description: 'Optional zero-based video-track scope. Checks only that track against the backup and grants only supported edits on it; unrelated audio/video tracks stay protected. Omit for a full-sequence edit.' },
-      confirm: { type: 'boolean', required: true, description: 'Must be true only after explicit owner instruction to edit this exact source sequence.' },
-      backupVerified: { type: 'boolean', required: true, description: 'Must be true after independently checking the backup, including settings, markers/captions and relevant effects. The bridge additionally compares clip structure and source ranges.' } },
-    description: 'Authorize requested edits in an existing sequence after owner instruction and a verified direct backup. Optional videoTrackIndex limits both verification and edit permission to that video track, avoiding unrelated-track reads. Omit for full-sequence verification. Protects the backup and shared media; does not switch sequence, delete originals or save.',
-  },
-  revoke_sequence_authorization: {
-    minVersion: '25.6', readOnly: false,
-    fields: { ...operation, sequenceId: id },
-    description: 'Revoke an explicit source-sequence editing authorization. Keeps its retained backup protected. No timeline changes or implicit save; plugin reload also clears authorizations.',
+      'Duplicate a sequence and rename the copy. The source timeline is unchanged. Optional: edits do not need a copy. Does not save the project.',
   },
   open_sequence: {
     minVersion: '25.6',
@@ -356,14 +342,14 @@ export const COMMANDS = {
     readOnly: false,
     fields: { ...target, newStartTicks: ticks },
     description:
-      'Move one clip horizontally within its current track on a working or explicitly authorized sequence. Exact ticks; all observed timing and project-item preconditions are required. Rejects overlaps. Does not move linked audio/video automatically or ripple other clips.',
+      'Move one clip horizontally within its current track in any sequence. Exact ticks; all observed timing and project-item preconditions are required. Rejects overlaps. Does not move linked audio/video automatically or ripple other clips.',
   },
   trim_clip: {
     minVersion: '25.6',
     readOnly: false,
     fields: { ...target, newStartTicks: ticks, newEndTicks: ticks },
     description:
-      'Trim one 1x forward clip inward, preserving its retained source content, on a working or explicitly authorized sequence. No extension, ripple, automatic linked-item changes or unauthorized source sequence edits. Exact ticks and all observed preconditions required.',
+      'Trim one 1x forward clip inward, preserving its retained source content, in any sequence. No extension, ripple, or automatic linked-item changes. Exact ticks and all observed preconditions required.',
   },
   ...TIMELINE_COMMANDS,
 } satisfies Record<string, CommandSpec>;

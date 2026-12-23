@@ -130,10 +130,10 @@ test('unconfirmed renders protect project close and working deletion, including 
   for (const api of [f.api, new PremiereApi(f.apiHost, f.control)]) {
     api.setRenderStorage(f.folder);
     await assert.rejects(api.closeProject({ projectId: f.project.guid, confirm: true }, deadline()), { code: 'RENDER_BATCH_IN_PROGRESS' });
-    await assert.rejects(api.deleteWorking({ projectId: f.project.guid, sequenceId: seq.guid }, deadline()), { code: 'RENDER_BATCH_IN_PROGRESS' });
+    await assert.rejects(api.deleteSequence({ projectId: f.project.guid, sequenceId: seq.guid }, deadline()), { code: 'RENDER_BATCH_IN_PROGRESS' });
   }
   f.complete(['/private/granted/' + f.args.items[0].outputPath]); await f.get();
-  await f.api.deleteWorking({ projectId: f.project.guid, sequenceId: seq.guid }, deadline());
+  await f.api.deleteSequence({ projectId: f.project.guid, sequenceId: seq.guid }, deadline());
   assert.equal(f.sequences.includes(seq), false);
 });
 

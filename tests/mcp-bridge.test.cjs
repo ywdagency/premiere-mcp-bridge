@@ -230,7 +230,6 @@ async function bundledPanel(t, options = {}) {
       if (name === "premierepro") return { Project: { getActiveProject: host.getActiveProject },
         Constants: { TrackItemType: { CLIP: 1 }, VideoDisplayFormatType: host.clipConstants.displayFormats } };
       if (name === "uxp") return { host, versions: { uxp: host.uxpVersion },
-        shell: { openExternal: options.openExternal ?? (() => assert.fail('Browser opens only after a user click')) },
         entrypoints: { setup(value) {
           // Observed in Premiere 26.5: setup throws before registering commands
           // if plugin.destroy is supplied without plugin.create.
@@ -248,122 +247,10 @@ async function bundledPanel(t, options = {}) {
   return { bridge, FileBridge, directory, elements, entrypoints, storage, saved, projectFolder, project };
 }
 
-test('bundled version checks once and opens repository or release only on click/Enter', async t => {
-  const { REPOSITORY_URL, UPDATES_URL, UPDATE_CACHE_KEY } = require('../build/lib/updates.cjs');
-  const installed = require('../package.json').version;
-  const parts = installed.split('.').map(Number);
-  const newer = `${parts[0]}.${parts[1]}.${parts[2] + 1}`;
-  for (const state of ['neutral', 'update', 'critical']) {
-    let checks = 0;
-    const opened = [];
-    const metadata = { schemaVersion: 1, latest: {
-      version: state === 'neutral' ? installed : newer, minimumPremiereVersion: '25.6.0',
-      releaseUrl: REPOSITORY_URL + '/releases/tag/v' + (state === 'neutral' ? installed : newer) },
-      criticalBelow: state === 'critical' ? newer : null };
-    const panel = await bundledPanel(t, { fetch: async (url, init) => {
-      checks++; assert.equal(url, UPDATES_URL); assert.equal(init.method, 'GET');
-      assert.equal(init.credentials, 'omit'); assert.equal('body' in init, false);
-      return new Response(JSON.stringify(metadata));
-    }, openExternal: async (url, context) => { opened.push({ url, context }); return ''; } });
-    const capabilities = await panel.bridge.call('get_capabilities');
-    const version = panel.elements.get('plugin-version');
-    const destination = state === 'neutral' ? REPOSITORY_URL : metadata.latest.releaseUrl;
-    assert.equal(version.attributes['data-update'], state);
-    assert.equal(version.attributes.href, destination);
-    assert.equal(version.textContent, 'v' + installed);
-    assert.equal(capabilities.updateStatus.lastResult, 'success');
-    assert.equal(capabilities.updateStatus.source, 'network');
-    assert.equal(capabilities.updateStatus.requestsStarted, 1);
-    assert.equal(capabilities.updateStatus.nextAttemptAtMs - capabilities.updateStatus.lastAttemptAtMs, 86400000);
-    assert.equal(checks, 1); assert.equal(opened.length, 0);
-    assert.ok(panel.saved.has(UPDATE_CACHE_KEY));
-    let prevented = 0;
-    version.listeners.click({ preventDefault() { prevented++; } });
-    await new Promise(setImmediate);
-    assert.equal(prevented, 1); assert.equal(opened.length, 1); assert.equal(opened[0].url, destination);
-    assert.match(opened[0].context, /browser/);
-    version.listeners.keydown({ key: 'Enter', preventDefault() { prevented++; } });
-    await new Promise(setImmediate);
-    assert.equal(prevented, 2); assert.equal(opened.length, 2);
-    panel.entrypoints.panels.premiereAutoEditorPanel.show(); assert.equal(checks, 1);
-    assert.equal(panel.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-    assert.equal(panel.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-    const reloaded = await bundledPanel(t, { saved: panel.saved, fetch: async () => assert.fail('Cached check must survive reload') });
-    const cached = await reloaded.bridge.call('get_capabilities');
-    assert.equal(cached.updateStatus.source, 'cache');
-    assert.equal(cached.updateStatus.requestsStarted, 0);
-    assert.equal(cached.updateStatus.lastAttemptAtMs, capabilities.updateStatus.lastAttemptAtMs);
-    assert.equal(reloaded.elements.get('plugin-version').attributes['data-update'], state);
-  }
-});
 
-test('all panel controls expose hover, press, focus and bounded click feedback without acting on hover', async t => {
-  const p = await bundledPanel(t);
-  await p.bridge.call('get_capabilities');
-  for (const [controlId, buttonId] of [['connection-control','toggle-connection'], ['reload-control','reload-bridge'], ['plugin-version','plugin-version']]) {
-    const c = p.elements.get(controlId), b = p.elements.get(buttonId);
-    c.listeners.mouseenter(); assert.equal(c.attributes['data-hover'], 'true');
-    c.listeners.mousedown({ button: 2 }); assert.notEqual(c.attributes['data-pressed'], 'true');
-    c.listeners.mousedown({ button: 0 }); assert.equal(c.attributes['data-pressed'], 'true');
-    c.listeners.mouseleave(); assert.equal(c.attributes['data-hover'], 'false');
-    assert.equal(c.attributes['data-pressed'], 'false');
-    b.listeners.focus(); assert.equal(c.attributes['data-focus'], 'true');
-    b.listeners.keydown({ key: ' ' }); assert.equal(c.attributes['data-pressed'], 'true');
-    b.listeners.keyup(); assert.equal(c.attributes['data-pressed'], 'false');
-    b.listeners.blur(); assert.equal(c.attributes['data-focus'], 'false');
-  }
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-  p.elements.get('toggle-connection').listeners.click();
-  const c = p.elements.get('connection-control');
-  assert.equal(c.attributes['data-clicked'], 'true');
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
-  await delay(220); assert.equal(c.attributes['data-clicked'], 'false');
-});
 
-test('busy panel actions report progress and reject duplicate clicks', async t => {
-  const p = await bundledPanel(t);
-  await p.bridge.call('get_capabilities');
-  let restore, calls = 0;
-  const original = p.storage.getDataFolder;
-  p.storage.getDataFolder = () => { calls++; return new Promise(resolve => { restore = resolve; }); };
-  const reload = p.elements.get('reload-bridge'), status = p.elements.get('chat-bridge-status-label');
-  reload.listeners.click();
-  assert.equal(status.textContent, 'Reloading…'); assert.equal(reload.disabled, true);
-  assert.equal(reload.attributes['aria-busy'], 'true');
-  await delay(0);
-  reload.listeners.click(); await delay(0); assert.equal(calls, 1);
-  restore(await original()); await p.bridge.call('get_capabilities');
-  assert.equal(status.textContent, 'Bridge connected'); assert.equal(reload.disabled, false);
-  p.storage.getDataFolder = original;
-});
 
-test('version link reports browser-opening progress and failure, then permits an explicit retry', async t => {
-  let finish, calls = 0;
-  const p = await bundledPanel(t, { openExternal: () => { calls++; return new Promise(resolve => { finish = resolve; }); } });
-  await p.bridge.call('get_capabilities');
-  const version = p.elements.get('plugin-version'), click = () => version.listeners.click({ preventDefault() {} });
-  click(); click();
-  assert.equal(version.textContent, 'Opening…'); assert.equal(calls, 1);
-  assert.equal(version.attributes['aria-busy'], 'true');
-  finish('Browser launch rejected'); await delay(0);
-  assert.equal(version.textContent, 'Try again');
-  assert.equal(version.attributes['data-open'], 'error');
-  click(); assert.equal(calls, 2); finish(''); await delay(0);
-  assert.equal(version.textContent, 'v' + require('../package.json').version);
-  assert.equal(version.attributes['aria-busy'], 'false');
-  assert.equal(p.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-});
 
-test('declining a browser launch leaves connection and update state unchanged', async t => {
-  const panel = await bundledPanel(t, { openExternal: async () => 'User cancelled' });
-  await panel.bridge.call('get_capabilities');
-  const version = panel.elements.get('plugin-version');
-  version.listeners.click({ preventDefault() {} }); await new Promise(setImmediate);
-  assert.match(version.attributes.title, /Could not open GitHub/);
-  assert.equal(version.attributes['data-update'], 'neutral');
-  assert.equal(panel.elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-  assert.equal(panel.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-});
 
 test('bundled plugin reports the open project folder without a picker or saved grant', async (t) => {
   const p = await bundledPanel(t, { saved: new Map([['premiere-mcp-media-folder', 'stale-token']]) });
@@ -385,20 +272,18 @@ test('bundled plugin reports the open project folder without a picker or saved g
 test('Stop blocks transport and Launch resumes with the same project folder', async (t) => {
   const { bridge, FileBridge, directory, elements, entrypoints, saved } = await bundledPanel(t);
   assert.equal((await bridge.call('get_capabilities')).writesEnabled, true);
-  for (const id of ['bridge-menu', 'bridge-settings', 'chat-bridge-status', 'project-chat', 'chat-input',
-    'toggle-connection', 'reload-bridge', 'chat-bridge-status-label', 'plugin-version'])
-    assert.ok(elements.has(id), id);
-  const manifest = JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8'));
-  assert.equal(manifest.entrypoints.filter(entry => entry.type === 'panel').length, 1);
-  assert.equal(elements.get('toggle-connection').textContent, 'Stop');
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
-  assert.equal(elements.get('plugin-version').textContent, 'v' + JSON.parse(await fs.readFile(resolve(__dirname, '../manifest.json'), 'utf8')).version);
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  elements.get('toggle-connection').listeners.click();
-  assert.equal(elements.get('toggle-connection').textContent, 'Launch');
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
+  assert.deepEqual([...elements.keys()], ['bridge-status', 'bridge-status-label']);
+  const label = elements.get('bridge-status-label'), status = elements.get('bridge-status');
+  assert.equal(label.textContent, 'Reading project…');
+  assert.equal(status.attributes['data-state'], 'working');
+  await delay(1700);
+  assert.equal(label.textContent, 'Connected');
+  assert.equal(status.attributes['data-state'], 'connected');
+  entrypoints.commands.disconnectReadOnlyMcp();
+  assert.equal(label.textContent, 'Stopped');
+  assert.equal(status.attributes['data-state'], 'offline');
   await assert.rejects(new FileBridge(directory, { timeoutMs: 60, pollMs: 5 }).call('get_project'), { code: 'BRIDGE_TIMEOUT' });
-  elements.get('toggle-connection').listeners.click();
+  await entrypoints.commands.connectReadOnlyMcp();
   const capabilities = await bridge.call('get_capabilities');
   assert.equal(capabilities.writesEnabled, true);
   assert.equal((await bridge.call('get_file_access')).granted, true);
@@ -443,7 +328,7 @@ test('unsaved and shared-location projects get no file root while editing stays 
     p.project.path = path;
     await assert.rejects(p.bridge.call('api_load_text', { path: 'note.txt' }), { code: 'PROJECT_FOLDER_UNAVAILABLE' });
   }
-  assert.equal(p.elements.get('chat-bridge-status').attributes['data-state'], 'connected');
+  assert.equal(p.elements.get('bridge-status').attributes['data-state'], 'working');
   assert.equal((await p.bridge.call('get_capabilities')).writesEnabled, true);
 });
 
@@ -494,22 +379,20 @@ test('Reload restores transport after storage failure and enables editing only w
   storage.getDataFolder = () => new Promise(resolve => { finish = resolve; });
   const reloading = entrypoints.commands.reloadBridge();
   await delay(0);
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Reloading…');
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'pending');
-  assert.equal(elements.get('reload-bridge').disabled, true);
+  assert.equal(elements.get('bridge-status-label').textContent, 'Reloading…');
+  assert.equal(elements.get('bridge-status').attributes['data-state'], 'pending');
   const data = await getDataFolder();
   finish({ ...data, getEntries: async () => [] });
   await reloading;
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Waiting for agent');
-  assert.equal(elements.get('reload-bridge').disabled, false);
+  assert.equal(elements.get('bridge-status-label').textContent, 'Waiting for agent');
   storage.getDataFolder = async () => { throw new Error('Private storage diagnostics'); };
   await entrypoints.commands.reloadBridge();
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Connection unavailable. Press Reload.');
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'offline');
+  assert.equal(elements.get('bridge-status-label').textContent, 'No connection. Use Reload in the plugin menu.');
+  assert.equal(elements.get('bridge-status').attributes['data-state'], 'offline');
   storage.getDataFolder = getDataFolder;
   await entrypoints.commands.reloadBridge();
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'connected');
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge connected');
+  assert.equal(elements.get('bridge-status').attributes['data-state'], 'connected');
+  assert.equal(elements.get('bridge-status-label').textContent, 'Connected');
   assert.equal((await bridge.call('get_capabilities')).writesEnabled, true);
   entrypoints.commands.disconnectReadOnlyMcp();
   await entrypoints.commands.reloadBridge();
@@ -554,9 +437,9 @@ test('a late storage failure cannot show an error after Stop', async (t) => {
   entrypoints.commands.disconnectReadOnlyMcp();
   fail(new Error('Private storage diagnostics'));
   await connecting;
-  assert.equal(elements.get('toggle-connection').textContent, 'Launch');
-  assert.equal(elements.get('chat-bridge-status').attributes['data-state'], 'offline');
-  assert.equal(elements.get('chat-bridge-status-label').textContent, 'Bridge stopped');
+  assert.equal(elements.get('bridge-status-label').textContent, 'Stopped');
+  assert.equal(elements.get('bridge-status').attributes['data-state'], 'offline');
+  assert.equal(elements.get('bridge-status-label').textContent, 'Stopped');
 });
 
 test('read-only client configuration hides every mutation tool at MCP discovery', async (t) => {

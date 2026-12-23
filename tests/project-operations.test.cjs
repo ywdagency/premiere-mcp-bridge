@@ -83,10 +83,7 @@ test("AE selected/all imports and project sequence imports use exact native sign
     name: "importAllAEComps",
     args: ["/granted/comps.aep", f.root],
   });
-  assert.equal(
-    f.api.job({ jobId: all.jobId }).result.importedOwnershipGranted,
-    false,
-  );
+  assert.equal(f.api.job({ jobId: all.jobId }).state, "native_succeeded");
   await f.invoke("import_sequences", {
     path: "other.prproj",
     sequenceIds: [guid],
@@ -102,8 +99,6 @@ test("AE selected/all imports and project sequence imports use exact native sign
     name: "importSequences",
     args: ["/granted/other.prproj"],
   });
-  assert.deepEqual(f.control.capabilities().workingSequences, []);
-  assert.equal(f.api.ownedAssets.size, 0);
 });
 
 test("import rejects malformed names, paths, ambiguous all-selection and GUIDs before the native call", async () => {
@@ -236,13 +231,11 @@ test("close always retains dirty prompt/Cancel, never saves workspace or quits; 
     f.api.job({ jobId: cancelled.jobId }).state,
     "native_returned_false",
   );
-  assert.equal(f.control.isWorking(f.project.guid, working.guid), true);
   const context = await f.context();
   f.project.close = async () => true;
   const closed = await f.invoke("project_close", { confirm: true });
   await settle();
   assert.equal(f.api.job({ jobId: closed.jobId }).state, "native_succeeded");
-  assert.equal(f.control.isWorking(f.project.guid, working.guid), false);
   assert.throws(() => f.api.handle(context.project.$ref), {
     code: "HANDLE_EXPIRED",
   });
@@ -256,7 +249,6 @@ test("sequence tab close works for a protected original without deleting it or w
   assert.equal(f.calls[0].name, "closeSequence");
   assert.equal(f.calls[0].args[0], f.source);
   assert.deepEqual(f.sequences, before);
-  assert.equal(f.control.mayEdit(f.project.guid, f.source.guid), false);
   assert.equal(f.api.job({ jobId: job.jobId }).state, "native_succeeded");
   await assert.rejects(f.invoke("close_sequence", { sequenceId: "missing" }), {
     code: "SEQUENCE_NOT_FOUND",

@@ -42,8 +42,6 @@ For non-Codex clients, onboard reports configured:false because it only returns 
 
 The CCX is also a native Adobe installer: the human may verify its checksum, double-click it and confirm in Creative Cloud Desktop. If it was already installed manually, use the matching clone's setup/generator instead of reinstalling without a reason. The CCX installs only the Premiere plugin; it does not install Node or configure every AI client. UXP Developer Tools is optional for development, not required for the CCX route.
 
-To enable the optional in-panel chat, follow [the macOS companion setup](docs/installation.md#enable-project-chat-on-macos).
-
 ## Human actions and first read
 
 Explain the remaining native actions clearly: Adobe may request installation confirmation; enable Premiere Developer Mode; open Window → UXP Plugins → Premiere MCP Bridge; open/trust the clone and reconnect the AI client's MCP process. These confirmations and trust decisions cannot be promised away. Never automate UDT through Accessibility.
@@ -62,4 +60,4 @@ Finish by reporting the actual version, doctor/first-read result, client configu
 
 ## After connection
 
-Use the [user guide](docs/user-guide.md) and [agent workflows](docs/agent-workflows.md). When editing is intended, regenerate the configuration without --read-only and reconnect. Normal edits use verified BACKUP/WORK copies and explicit UUID recovery. File access follows the open project's folder. No project is saved implicitly.
+Use the [user guide](docs/user-guide.md) and [agent workflows](docs/agent-workflows.md). When editing is intended, regenerate the configuration without --read-only and reconnect. Edits apply directly to the named sequence and use explicit UUID recovery. File access follows the open project's folder. No project is saved implicitly.

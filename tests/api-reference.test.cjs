@@ -87,7 +87,7 @@ test('offline API search, describe, coverage and MCP resources work through real
   })).structuredContent;
   assert.equal(workflow.referenceType, 'workflow');
   assert.deepEqual(workflow.execution, { mode: 'reference', tool: null });
-  assert.ok(workflow.panelOnlyTools.includes('premiere_apply_working_cuts'));
+  assert.ok(workflow.exposedTools.includes('premiere_cut_ranges'));
   assert.ok(workflow.memberRoutes.find(row => row.id === 'Transcript.exportToJSON').execution.liveVerified);
   assert.ok((await workflowSearch({ mode: 'read' })).isError);
   const versioned = async (id, hostVersion) => (await client.callTool({
@@ -106,7 +106,7 @@ test('offline API search, describe, coverage and MCP resources work through real
   assert.equal(task.surface, 'standalone');
   assert.equal(task.counts.api, 707);
   assert.equal(task.results[0].id, workflowId);
-  assert.equal(task.results[0].tools.find(row => row.tool === 'premiere_apply_working_cuts').registeredHere, false);
+  assert.equal(task.results[0].tools.find(row => row.tool === 'premiere_get_clip_transcript').registeredHere, true);
   const registeredTools = (await client.listTools()).tools;
   const sequenceTool = await versioned('tool:premiere_get_sequence_clips', '26.5');
   assert.equal(sequenceTool.registeredHere, true);

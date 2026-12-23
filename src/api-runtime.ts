@@ -3,7 +3,6 @@ import { API_CONTRACTS } from './generated/api-contracts';
 import { apiPolicy, VALUE_TYPES, versionSupported } from './api-policy';
 import { ApiMember, ApiScope, ApiHandle, ApiType, ClipObservation } from './api-types';
 import { boundedJson, parametersFor, referenceIds, resolveValue } from './api-validation';
-import { PremiereControl } from './premiere-control';
 import { ImportDiagnostics } from './import-diagnostics';
 import { prepareProjectOperation, ProjectOperation, PROJECT_OPERATION_MEMBERS } from './project-operations';
 import { getProjectItems, organizeProject } from './project-organization';
@@ -67,7 +66,6 @@ function baseTypes(schema: ApiType): string[] {
 export class PremiereApi {
   private readonly handles = new Map<string, ApiHandle>();
   private readonly jobs = new Map<string, Job>();
-  private readonly ownedAssets = new Set<string>();
   private readonly subscriptions = new Map<
     string,
     { target?: any; eventName: any; callback: (event?: any) => void; eventId: string }
@@ -81,10 +79,7 @@ export class PremiereApi {
   private readonly epoch = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
   private readonly renderBatches = new RenderBatches(this.epoch);
   private renderListener?: { manager: any; event: string; callback: (event: unknown) => void };
-  constructor(
-    readonly host: ApiHost,
-    private readonly control: PremiereControl,
-  ) {}
+  constructor(readonly host: ApiHost) {}
   setRenderStorage(folder: UxpFolder): void { this.renderBatches.attach(folder); }
   private listenForRenders(manager: any): void {
     if (this.renderListener) return;
@@ -230,16 +225,6 @@ export class PremiereApi {
     return organizeProject(this.host, project, args, () => this.writeGate(expiresAt),
       () => this.invalidate({ projectId: project.guid.toString() }));
   }
-  private editable(scope: ApiScope): boolean {
-    return (
-      (!!scope.sequenceId &&
-        !!scope.projectId &&
-        this.control.mayEditTrack(scope.projectId, scope.sequenceId, scope.trackType, scope.trackIndex)) ||
-      (!!scope.assetId &&
-        !!scope.projectId &&
-        this.ownedAssets.has(`${scope.projectId}:${scope.assetId}`))
-    );
-  }
   private async observeClip(native: any): Promise<ClipObservation> {
     const [start, end, sourceIn, sourceOut, item] = await Promise.all([
       native.getStartTime(),
@@ -271,8 +256,8 @@ export class PremiereApi {
         );
       if (sequence && h.scope.sequenceId && !h.scope.ownedValue && sequence !== h.scope.sequenceId)
         throw new BridgeError(
-          'SOURCE_SEQUENCE_PROTECTED',
-          'Timeline object arguments must belong to the same working sequence.',
+          'INVALID_API_ARGUMENT',
+          'Timeline object arguments must belong to the same sequence.',
         );
       if (h.scope.clip && !seen.has(h.scope.clip.object)) {
         seen.add(h.scope.clip.object);
@@ -538,7 +523,6 @@ export class PremiereApi {
         ownedValue: final.ownedValue,
         trackType: final.trackType,
         trackIndex: final.trackIndex,
-        editable: this.editable(final),
       },
     };
   }
@@ -751,108 +735,6 @@ export class PremiereApi {
         );
       return;
     }
-    if (['ui', 'export', 'project'].includes(policy.scope ?? '')) return;
-    if (['FolderItem#createBinAction', 'FolderItem#createSmartBinAction'].includes(p.member.id))
-      return;
-    if (
-      ['FolderItem#createRemoveItemAction', 'FolderItem#createMoveItemAction'].includes(p.member.id)
-    ) {
-      const itemIndex = p.member.parameters.findIndex((parameter) => parameter.name === 'item');
-      const item = p.refs.find(
-        (h) =>
-          h.native === p.args[itemIndex] &&
-          h.types.some((t) => ['ProjectItem', 'ClipProjectItem'].includes(t)),
-      );
-      if (item && this.editable(item.scope)) return;
-      throw new BridgeError(
-        'SOURCE_SEQUENCE_PROTECTED',
-        'The item being removed or moved is not owned by this bridge session. For explicit non-destructive Project-panel organization, use premiere_organize_project; deletion remains protected.',
-      );
-    }
-    const grant = p.scope.projectId && p.scope.sequenceId
-      ? this.control.videoTrackGrant(p.scope.projectId, p.scope.sequenceId) : undefined;
-    if (grant && !this.control.mayEdit(p.scope.projectId!, p.scope.sequenceId!)) {
-      await this.control.verifyVideoTrackGrant(p.scope.projectId!, p.scope.sequenceId!);
-      if (p.scope.trackType === 'video' && p.scope.trackIndex === grant.videoTrackIndex &&
-        p.scope.clip && ['VideoClipTrackItem', 'VideoComponentChain', 'Component', 'ComponentParam'].includes(p.member.className)) return;
-      if (p.member.id === 'SequenceEditor#createOverwriteItemAction' &&
-        p.raw.videoTrackIndex === grant.videoTrackIndex && p.raw.audioTrackIndex === -1) return;
-      if (p.member.id === 'SequenceEditor#createRemoveItemsAction' &&
-        p.raw.ripple === false && p.raw.shiftOverLapping === false &&
-        p.args[2] === this.constant('Constants.MediaType.VIDEO')) {
-        const selection = p.raw.trackItemSelection as { $selection?: string[] };
-        const selected = selection?.$selection?.map(id => this.handle(id));
-        if (selected?.length && selected.every(h => h.scope.projectId === p.scope.projectId &&
-          h.scope.sequenceId === p.scope.sequenceId && h.types.includes('VideoClipTrackItem') &&
-          h.scope.trackType === 'video' && h.scope.trackIndex === grant.videoTrackIndex)) return;
-      }
-      throw new BridgeError('VIDEO_TRACK_SCOPE_PROTECTED',
-        'This grant permits only the selected video track: clip/effect edits, video-only overwrite (audioTrackIndex:-1), and non-ripple video removal. Other tracks and sequence-wide edits remain protected.');
-    }
-    if (!this.editable(p.scope))
-      throw new BridgeError(
-        'SOURCE_SEQUENCE_PROTECTED',
-        'This native object is not in a bridge-created working sequence or a bridge-owned imported asset.',
-      );
-  }
-  private async protectSharedAssets(project: any, p: Prepared): Promise<void> {
-    if (['FolderItem#createBinAction', 'FolderItem#createSmartBinAction'].includes(p.member.id))
-      return;
-    const policy = apiPolicy(p.member);
-    if (
-      policy.scope === 'value' ||
-      policy.scope === 'ui' ||
-      policy.scope === 'export' ||
-      policy.scope === 'project'
-    )
-      return;
-    const folderItem = [
-      'FolderItem#createRemoveItemAction',
-      'FolderItem#createMoveItemAction',
-    ].includes(p.member.id)
-      ? p.refs.find((h) => h !== p.target && h.types.includes('ProjectItem'))
-      : undefined;
-    const scope = folderItem?.scope ?? p.scope;
-    if (!scope.assetId || scope.sequenceId) return;
-    const ids = new Set([scope.assetId]);
-    if (p.member.id === 'FolderItem#createRemoveItemAction' && folderItem) {
-      let folder: any;
-      try {
-        folder = this.host.module.FolderItem.cast(folderItem.native);
-      } catch {}
-      if (folder) {
-        const visit = async (bin: any): Promise<void> => {
-          for (const item of await bin.getItems()) {
-            if (ids.size >= 2000)
-              throw new BridgeError(
-                'ASSET_OWNERSHIP_UNVERIFIABLE',
-                'The bin is too large to verify ownership safely.',
-              );
-            const id = item.getId();
-            if (!this.ownedAssets.has(`${scope.projectId}:${id}`))
-              throw new BridgeError(
-                'SOURCE_ASSET_PROTECTED',
-                'This bin contains an item the bridge does not own.',
-              );
-            ids.add(id);
-            let child: any;
-            try {
-              child = this.host.module.FolderItem.cast(item);
-            } catch {}
-            if (child) await visit(child);
-          }
-        };
-        await visit(folder);
-      }
-    }
-    for (const sequence of await project.getSequences()) {
-      if (this.control.isWorking(project.guid.toString(), sequence.guid.toString())) continue;
-      if (await this.sequenceUsesAssets(sequence, ids))
-        throw new BridgeError(
-          'SOURCE_ASSET_PROTECTED',
-          'This imported item is now used by a protected source sequence. Shared media cannot be changed or deleted through the working-copy adapter.',
-        );
-    }
   }
   private async sourceItemId(item: any): Promise<string> {
     if (!item) throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere did not identify a clip source.');
@@ -861,32 +743,6 @@ export class PremiereApi {
     if (typeof id !== 'string' || !id)
       throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere did not return a stable project item ID.');
     return id;
-  }
-  private async sequenceUsesAssets(sequence: any, ids: Set<string>): Promise<boolean> {
-    try {
-      for (const kind of ['Video', 'Audio']) {
-        const count = await sequence[`get${kind}TrackCount`]();
-        for (let i = 0; i < count; i++) {
-          const track = await sequence[`get${kind}Track`](i);
-          const clips = track.getTrackItems(this.host.module.Constants.TrackItemType.CLIP, false);
-          for (let offset = 0; offset < clips.length; offset += 20) {
-            const sources = await Promise.all(clips.slice(offset, offset + 20).map(async (clip: any) => {
-              const item = await clip.getProjectItem();
-              // Adobe-generated adjustment layers have no source sequence to preserve.
-              if (!item && typeof clip.isAdjustmentLayer === 'function' && await clip.isAdjustmentLayer()) return null;
-              return this.sourceItemId(item);
-            }));
-            if (sources.some(id => id && ids.has(id))) return true;
-          }
-          if (track.getTrackItems(this.host.module.Constants.TrackItemType.CLIP, false).length !== clips.length)
-            throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The sequence inventory changed during asset usage verification.');
-        }
-      }
-      return false;
-    } catch (error) {
-      if (error instanceof BridgeError) throw error;
-      throw new BridgeError('SEQUENCE_REFERENCES_UNAVAILABLE', 'Premiere could not verify source references in every sequence.');
-    }
   }
   private withSelections(prepared: Prepared[], run: () => void): void {
     const selections: Array<{ p: Prepared; index: number; items: ApiHandle[] }> = [];
@@ -941,23 +797,13 @@ export class PremiereApi {
     if (new Set(scoped).size > 1)
       throw new BridgeError(
         'INVALID_API_ARGUMENT',
-        'An action batch may target only one working sequence.',
+        'An action batch may target only one sequence.',
       );
     const scope: ApiScope = {
       projectId: project.guid.toString(),
       ...(scoped[0] ? { sequenceId: scoped[0] } : {}),
     };
     for (const p of prepared) await this.validateRefs(p.refs, scope.projectId, scope.sequenceId);
-    for (const p of prepared) await this.protectSharedAssets(project, p);
-    const bins = prepared.filter((p) =>
-      ['FolderItem#createBinAction', 'FolderItem#createSmartBinAction'].includes(p.member.id),
-    );
-    const snapshots = await Promise.all(
-      bins.map(async (p) => ({
-        p,
-        before: new Set((await p.receiver.getItems()).map((v: any) => v.getId())),
-      })),
-    );
     await this.requireProject(args.projectId);
     this.writeGate(expiresAt);
     let accepted = false;
@@ -977,13 +823,8 @@ export class PremiereApi {
     if (!accepted)
       throw new BridgeError(
         'OPERATION_OUTCOME_UNKNOWN',
-        'Premiere did not confirm the action batch. Inspect the working sequence before another edit.',
+        'Premiere did not confirm the action batch. Inspect the sequence before another edit.',
       );
-    for (const snapshot of snapshots) {
-      const after = await snapshot.p.receiver.getItems();
-      const added = after.filter((v: any) => !snapshot.before.has(v.getId()));
-      if (added.length === 1) this.ownedAssets.add(`${scope.projectId}:${added[0].getId()}`);
-    }
     this.invalidate(scope);
     return {
       readOnly: false,
@@ -998,7 +839,6 @@ export class PremiereApi {
     const p = await this.prepare(args, 'mutate');
     await this.authorize(p);
     await this.validateRefs(p.refs, project.guid.toString(), p.scope.sequenceId);
-    await this.protectSharedAssets(project, p);
     await this.requireProject(args.projectId);
     this.writeGate(expiresAt);
     let value;
@@ -1016,8 +856,6 @@ export class PremiereApi {
     } catch {
       throw nativeFailure(p.member.id);
     }
-    if (p.member.id === 'Sequence#createSubsequence' && value)
-      this.control.markWorking(project, value);
     if (!p.scope.ownedValue) this.invalidate({ ...p.scope, projectId: project.guid.toString() });
     return {
       readOnly: false,
@@ -1032,14 +870,13 @@ export class PremiereApi {
     const p = await this.prepare(args, 'job');
     await this.authorize(p);
     await this.validateRefs(p.refs, project.guid.toString(), p.scope.sequenceId);
-    await this.protectSharedAssets(project, p);
     if (
       p.member.className === 'SequenceUtils' &&
       (await project.getActiveSequence())?.guid.toString() !== p.scope.sequenceId
     )
       throw new BridgeError(
         'WORKING_SEQUENCE_NOT_ACTIVE',
-        'Scene detection uses selection context. Explicitly activate the working sequence before starting it.',
+        'Scene detection uses selection context. Activate the sequence before starting it.',
       );
     const isExport = apiPolicy(p.member).scope === 'export';
     if (
@@ -1159,11 +996,7 @@ export class PremiereApi {
       Promise.resolve(promise).then((result) => {
         if (typeof result !== 'boolean') { fail(); return; }
         this.invalidate(job.scope);
-        if (kind === 'project_close' && result) {
-          this.control.forgetProject(prepared.projectId);
-          for (const key of this.ownedAssets) if (key.startsWith(`${prepared.projectId}:`)) this.ownedAssets.delete(key);
-        }
-        job.result = { nativeResult: result, saveInvokedByBridge: false, importedOwnershipGranted: false,
+        job.result = { nativeResult: result, saveInvokedByBridge: false,
           ...(kind === 'project_close' ? { saveOutcome: 'native-prompt-user-decision-not-observed' } : { saved: false }),
           ...(kind.startsWith('import_') ? { partialImportPossible: !result } : {}),
           ...(kind === 'project_close' ? { contextChanged: result, nativeDirtyPromptEnabled: true } : {}),
@@ -1173,7 +1006,7 @@ export class PremiereApi {
       }, fail).catch(fail);
     } catch { fail(); }
     return { readOnly: false, jobId: id, state: job.state,
-      completionMeaning: 'Native operation outcome; imports may be partial on false/error. Poll api_get_job, then inspect current project contents. No implicit save or ownership grant; a human may choose Save in a native close prompt.' };
+      completionMeaning: 'Native operation outcome; imports may be partial on false/error. Poll api_get_job, then inspect current project contents. No implicit save; a human may choose Save in a native close prompt.' };
   }
   importAEComps(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     return this.projectOperation('import_ae_comps', args, expiresAt);
@@ -1199,61 +1032,6 @@ export class PremiereApi {
         projectId: args.projectId,
         ...(typeof args.sequenceId === 'string' ? { sequenceId: args.sequenceId } : {}),
       });
-    if (typeof args.projectId === 'string' && typeof args.backupSequenceId === 'string')
-      this.invalidate({ projectId: args.projectId, sequenceId: args.backupSequenceId });
-  }
-  async importSnapshot(
-    paths: string[],
-    expectedProjectId?: unknown,
-    diagnostics?: ImportDiagnostics,
-  ): Promise<{ projectId: string; root: any; ids: Set<string>; files: string[] }> {
-    diagnostics?.at('preparation', 'snapshot_project');
-    const project = await this.requireProject(expectedProjectId);
-    diagnostics?.at('preparation', 'snapshot_root');
-    const root = await project.getRootItem();
-    diagnostics?.at('preparation', 'snapshot_items');
-    const items = await root.getItems();
-    diagnostics?.at('preparation', 'snapshot_ids');
-    const ids = new Set<string>(items.map((v: any) => v.getId()));
-    diagnostics?.at('path_validation', 'snapshot_paths');
-    const files = await Promise.all(paths.map((path) => this.host.path(path, 'read')));
-    return {
-      projectId: project.guid.toString(),
-      root,
-      ids,
-      files,
-    };
-  }
-  async captureImports(before: {
-    projectId: string;
-    root: any;
-    ids: Set<string>;
-    files: string[];
-  }, diagnostics?: ImportDiagnostics): Promise<void> {
-    diagnostics?.at('result_registration', 'capture_project');
-    await this.requireProject(before.projectId);
-    const candidates = new Map<string, string[]>();
-    diagnostics?.at('result_registration', 'capture_items');
-    const items = await before.root.getItems();
-    for (const item of items) {
-      diagnostics?.at('result_registration', 'capture_identity');
-      const id = item.getId();
-      if (before.ids.has(id)) continue;
-      let clip;
-      try {
-        clip = this.host.module.ClipProjectItem.cast(item);
-      } catch {
-        // A concurrently added bin/non-clip is not an imported media candidate.
-        continue;
-      }
-      diagnostics?.at('result_registration', 'capture_media_path');
-      const path = await clip.getMediaFilePath();
-      if (before.files.includes(path))
-        candidates.set(path, [...(candidates.get(path) ?? []), id]);
-    }
-    diagnostics?.at('result_registration', 'register_assets');
-    for (const ids of candidates.values())
-      if (ids.length === 1) this.ownedAssets.add(`${before.projectId}:${ids[0]}`);
   }
   async sequenceFromMedia(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     this.writeGate(expiresAt);
@@ -1273,7 +1051,6 @@ export class PremiereApi {
     } catch {
       throw nativeFailure('Project#createSequenceFromMedia');
     }
-    this.control.markWorking(project, sequence);
     return {
       readOnly: false,
       sequenceId: sequence.guid.toString(),
@@ -1294,7 +1071,6 @@ export class PremiereApi {
     } catch {
       throw nativeFailure('Project#createSequenceWithPresetPath');
     }
-    this.control.markWorking(project, sequence);
     return {
       readOnly: false,
       sequenceId: sequence.guid.toString(),
@@ -1302,42 +1078,20 @@ export class PremiereApi {
       saved: false,
     };
   }
-  async deleteWorking(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+  async deleteSequence(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     this.writeGate(expiresAt);
     const project = await this.requireProject(args.projectId),
       id = args.sequenceId as string;
-    if (!this.control.isWorking(project.guid.toString(), id))
-      throw new BridgeError(
-        'SOURCE_SEQUENCE_PROTECTED',
-        'Only a bridge-created working sequence may be deleted.',
-      );
     if ([...this.jobs.values()].some((j) => j.scope.sequenceId === id && j.state === 'running'))
       throw new BridgeError('JOB_IN_PROGRESS', 'A native job still uses this sequence.');
     await this.renderBatches.assertNoPending(project.guid.toString());
     const sequences = await project.getSequences();
     const seq = sequences.find((v: any) => v.guid.toString() === id);
-    if (!seq) throw new BridgeError('SEQUENCE_NOT_FOUND', 'The working sequence no longer exists.');
-    if (typeof args.expectedProjectPath === 'string') {
-      if (project.path !== args.expectedProjectPath)
-        throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The project file changed.');
-      const item = await seq.getProjectItem();
-      const ids = new Set([await this.sourceItemId(item)]);
-      for (const sequence of sequences) {
-        this.writeGate(expiresAt);
-        if (sequence.guid.toString() !== id && await this.sequenceUsesAssets(sequence, ids))
-          throw new BridgeError('SOURCE_ASSET_PROTECTED', 'Another sequence uses this backup as a nested sequence.');
-      }
-      const current = await this.requireProject(args.projectId);
-      if (current.path !== args.expectedProjectPath || (await current.getActiveSequence())?.guid.toString() === id ||
-          typeof args.expectedSequenceName === 'string' && seq.name.slice(0, 256) !== args.expectedSequenceName)
-        throw new BridgeError('ACTIVE_CONTEXT_CHANGED', 'The project file, sequence name or active sequence changed.');
-    }
+    if (!seq) throw new BridgeError('SEQUENCE_NOT_FOUND', 'The sequence no longer exists.');
     this.writeGate(expiresAt);
     let accepted;
     try {
       accepted = await project.deleteSequence(seq);
-      if (accepted && typeof args.expectedProjectPath === 'string')
-        accepted = !(await project.getSequences()).some((sequence: any) => sequence.guid.toString() === id);
     } catch {
       throw nativeFailure('Project#deleteSequence');
     }
@@ -1346,7 +1100,6 @@ export class PremiereApi {
         'OPERATION_OUTCOME_UNKNOWN',
         'Premiere did not confirm sequence deletion. Inspect it before another write.',
       );
-    this.control.forgetWorking(project.guid.toString(), id);
     this.invalidate({ projectId: project.guid.toString(), sequenceId: id });
     return { readOnly: false, deletedSequenceId: id, saved: false };
   }

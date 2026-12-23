@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { rmSync, renameSync, mkdirSync, readFileSync } from 'node:fs';
+import { rmSync, renameSync, mkdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../', import.meta.url));
 
@@ -19,7 +19,6 @@ await build({
   format: 'iife',
   platform: 'neutral',
   target: 'es2020',
-  footer: { js: '/*! Marked\n' + readFileSync(new URL('../node_modules/marked/LICENSE', import.meta.url), 'utf8') + '*/' },
   external: ['premierepro', 'uxp'],
   outfile: 'dist/main.next.js',
   absWorkingDir: root,
@@ -27,7 +26,6 @@ await build({
 await build({
   entryPoints: [
     'src/bridge-protocol.ts',
-    'src/project-chat.ts',
     'src/command-catalog.ts',
     'src/premiere-inspection.ts',
     'src/clip-inspection.ts',
@@ -37,7 +35,6 @@ await build({
     'src/runtime.ts',
     'src/auto-connection.ts',
     'src/api-policy.ts',
-    'src/updates.ts',
   ],
   bundle: true,
   format: 'cjs',

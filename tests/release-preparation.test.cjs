@@ -6,9 +6,7 @@ const { tmpdir } = require('node:os');
 const { spawnSync } = require('node:child_process');
 const { createHash } = require('node:crypto');
 const root = join(__dirname, '..');
-const files = ['manifest.json', 'index.html', 'styles.css', 'dist/main.js', 'LICENSE', 'assets/folder.svg',
-  'assets/chat-chevron.svg',
-  'assets/chat-plus.svg',
+const files = ['manifest.json', 'index.html', 'styles.css', 'dist/main.js', 'LICENSE',
   'data/ADOBE-LICENSE.txt', 'data/ADOBE-COPYRIGHT.txt'];
 
 async function fixture(t) {
@@ -32,8 +30,7 @@ test('release identity and public entry documents match the built candidate', as
   assert.equal(pkg.version, require('../package-lock.json').packages[''].version);
   assert.equal(pkg.version, PLUGIN_VERSION);
   assert.equal(pkg.private, true);
-  assert.deepEqual(manifest.requiredPermissions, { localFileSystem: 'fullAccess',
-    network: { domains: ['https://raw.githubusercontent.com'] }, launchProcess: { schemes: ['https'] } });
+  assert.deepEqual(manifest.requiredPermissions, { localFileSystem: 'fullAccess' });
   for (const path of ['README.md', 'docs/release/README.md', `docs/release/candidate-${pkg.version}.md`])
     assert.ok((await fs.readFile(join(root, path), 'utf8')).includes(pkg.version), `${path} must identify this candidate`);
   const readme = await fs.readFile(join(root, 'README.md'), 'utf8');

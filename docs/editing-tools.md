@@ -1,4 +1,4 @@
-# Named editing tools (0.4.24)
+# Named editing tools (0.4.25)
 
 34 tools that wrap documented UXP members so an agent does not have to assemble them from the `premiere_api_*` adapter. All names carry the `premiere_` prefix. Times are exact integer ticks. None of them saves the project.
 
@@ -12,7 +12,7 @@
 | Media | `get_item_info`, `get_clip_transcript` | |
 | Export | | `export_frame`, `export_sequence`, `export_timeline` |
 
-Timeline, effect, transition, marker, track and sequence writes need a bridge working copy or an explicitly authorized sequence (a video-track-only grant is not enough). `set_playhead`, `set_selection` and exports do not change timeline content and work on any sequence. Exports return a `jobId` for `premiere_api_get_job`.
+All writes work directly on any sequence in the open project; no copy, backup or permission step is needed. Exports return a `jobId` for `premiere_api_get_job`.
 
 ## Splitting and cutting
 

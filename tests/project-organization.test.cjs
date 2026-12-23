@@ -68,11 +68,10 @@ test('paged recursive inventory returns exact project-item IDs without paths, ed
   assert.equal(rest.items[0].parentBinId, 'videos');
   assert.equal(rest.page.nextOffset, null);
   assert.equal(f.transactions.length, 0);
-  assert.equal(f.api.ownedAssets.size, 0);
   assert.ok(!JSON.stringify(first).includes('/granted/'));
 });
 
-test('existing shared media, sequence project items and populated bins move in one undo transaction without granting content rights', async () => {
+test('existing shared media, sequence project items and populated bins move in one undo transaction', async () => {
   const f = fixture();
   const before = JSON.stringify(f.source.items.map((item) => item.state));
   const sourceId = (await f.project.getActiveSequence()).guid;
@@ -92,23 +91,11 @@ test('existing shared media, sequence project items and populated bins move in o
   assert.equal(f.transactions[0].actions, 3);
   assert.equal(JSON.stringify(f.source.items.map((item) => item.state)), before);
   assert.equal((await f.project.getActiveSequence()).guid, sourceId);
-  assert.equal(f.api.ownedAssets.size, 0);
-  assert.equal(f.control.capabilities().workingSequences.length, 0);
   assert.throws(() => f.api.handle(context.project.$ref), { code: 'HANDLE_EXPIRED' });
-  const { clip } = await f.clipRef();
-  const item = await f.read('VideoClipTrackItem#getProjectItem', clip);
-  await assert.rejects(f.api.actions({ projectId: f.project.guid, actions: [{
-    memberId: 'ProjectItem#createSetNameAction', target: item.$ref, parameters: { inName: 'Forbidden' },
-  }] }, deadline()), { code: 'SOURCE_SEQUENCE_PROTECTED' });
-  const c = await f.context();
-  const bin = await f.read('Project#getRootItem', c.project);
-  await assert.rejects(f.api.actions({ projectId: f.project.guid, actions: [{
-    memberId: 'FolderItem#createRemoveItemAction', target: bin.$ref, parameters: { item: { $ref: item.$ref } },
-  }] }, deadline()), { code: 'SOURCE_SEQUENCE_PROTECTED' });
   assert.equal(f.media.name, 'Source media');
 });
 
-test('create and rename bins return verified IDs for the following move batch without granting shared-asset ownership', async () => {
+test('create and rename bins return verified IDs for the following move batch', async () => {
   const f = fixture();
   const result = await f.organize([
     { type: 'create_bin', parentBinId: 'root', name: 'Graphics / 素材' },
@@ -119,7 +106,6 @@ test('create and rename bins return verified IDs for the following move batch wi
   assert.equal(result.results[0].parentBinId, 'root');
   await f.organize([f.move(f.media, f.root.items.find((item) => item.getId() === id))]);
   assert.equal(f.media.parent.getId(), id);
-  assert.equal(f.api.ownedAssets.size, 0);
 });
 
 test('strict UXP contracts refuse executable fields, missing preconditions, deletion, blank names and oversized batches', () => {

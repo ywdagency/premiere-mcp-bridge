@@ -52,41 +52,8 @@ async function binHandles(f, bin) {
   return { context, root, item, folder };
 }
 
-test('an owned receiver bin never authorizes removing or moving a protected item', async (t) => {
-  for (const kind of ['source sequence', 'pre-existing unused media']) {
-    for (const operation of ['createRemoveItemAction', 'createMoveItemAction']) {
-      await t.test(`${operation}: ${kind}`, async () => {
-        const { f, bin } = await folderFixture();
-        const nativeItem = kind === 'source sequence'
-          ? await f.source.getProjectItem()
-          : { kind: 'clip', name: 'Existing fixture media', getId: () => 'existing-unused' };
-        // A manual project-bin change must not transfer ownership to its contents.
-        bin.items.push(nativeItem);
-        const { context, root, folder } = await binHandles(f, bin);
-        if (kind === 'source sequence')
-          await f.read('Sequence#getProjectItem', context.sequence);
-        const contents = await f.read('FolderItem#getItems', folder);
-        const item = contents.items[0];
-        assert.equal(folder.scope.editable, true);
-        assert.equal(item.scope.editable, false);
-        const transactions = f.transactions.length;
-        const parameters = operation === 'createMoveItemAction'
-          ? { newParent: { $ref: root.$ref }, item: { $ref: item.$ref } }
-          : { item: { $ref: item.$ref } };
-        await assert.rejects(f.api.actions({
-          projectId: f.project.guid,
-          actions: [{ memberId: `FolderItem#${operation}`, target: folder.$ref, parameters }],
-        }, deadline()), { code: 'SOURCE_SEQUENCE_PROTECTED' });
-        assert.equal(f.nativeFactories, 0);
-        assert.equal(f.transactions.length, transactions);
-        assert.deepEqual(bin.items, [nativeItem]);
-        assert.equal(f.sequences.includes(f.source), true);
-      });
-    }
-  }
-});
 
-test('owned items can still be removed or moved from an unowned root bin', async (t) => {
+test('project items can be removed or moved through the native API', async (t) => {
   for (const operation of ['createRemoveItemAction', 'createMoveItemAction']) {
     await t.test(operation, async () => {
       const { f, bin } = await folderFixture();
@@ -97,8 +64,6 @@ test('owned items can still be removed or moved from an unowned root bin', async
       const destinationFolder = await f.read('FolderItem.cast', null, {
         projectItem: { $ref: destinationItem.$ref },
       });
-      assert.equal(root.scope.editable, false);
-      assert.equal(item.scope.editable, true);
       const parameters = operation === 'createMoveItemAction'
         ? { newParent: { $ref: destinationFolder.$ref }, item: { $ref: item.$ref } }
         : { item: { $ref: item.$ref } };
@@ -113,17 +78,6 @@ test('owned items can still be removed or moved from an unowned root bin', async
   }
 });
 
-test('an owned bin containing an unowned child remains protected from removal', async () => {
-  const { f, bin } = await folderFixture();
-  bin.items.push({ kind: 'clip', getId: () => 'unowned-child' });
-  const { root, item } = await binHandles(f, bin);
-  await assert.rejects(f.api.actions({ projectId: f.project.guid,
-    actions: [{ memberId: 'FolderItem#createRemoveItemAction', target: root.$ref,
-      parameters: { item: { $ref: item.$ref } } }],
-  }, deadline()), { code: 'SOURCE_ASSET_PROTECTED' });
-  assert.equal(f.nativeFactories, 0);
-  assert.equal(f.root.items.includes(bin), true);
-});
 
 async function exportFixture() {
   const f = apiFixture(), sequence = await f.working(), context = await f.context(sequence);
@@ -163,7 +117,7 @@ test('final job preflight failures leave no running job or sequence-deletion blo
       assert.equal(nativeCalls, 0);
       f.apiHost.getActiveProject = getProject;
       f.setEnabled(true);
-      await f.api.deleteWorking({ projectId: f.project.guid, sequenceId: sequence.guid }, deadline());
+      await f.api.deleteSequence({ projectId: f.project.guid, sequenceId: sequence.guid }, deadline());
       assert.equal(f.sequences.includes(sequence), false);
     });
   }
@@ -173,6 +127,6 @@ test('a synchronously rejected native job still cleans up its running record', a
   const { f, sequence, args } = await exportFixture();
   f.module.Exporter.exportSequenceFrame = () => { throw new Error('Fixture native rejection'); };
   await assert.rejects(f.api.startJob(args, deadline()), { code: 'OPERATION_OUTCOME_UNKNOWN' });
-  await f.api.deleteWorking({ projectId: f.project.guid, sequenceId: sequence.guid }, deadline());
+  await f.api.deleteSequence({ projectId: f.project.guid, sequenceId: sequence.guid }, deadline());
   assert.equal(f.sequences.includes(sequence), false);
 });
