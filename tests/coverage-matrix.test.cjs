@@ -16,8 +16,9 @@ test("exhaustive expansion matrix stays aligned with the catalog, routes, versio
   assert.deepEqual(stored, matrix);
   assert.equal(matrix.members.length, 707);
   assert.equal(new Set(matrix.members.map((entry) => entry.id)).size, 707);
+  const { MEDIA_TOOLS } = await import("../mcp/media-tools.mjs");
   const routes = new Set(
-    COMMAND_LIST.map((entry) => `premiere_${entry.command}`),
+    [...COMMAND_LIST.map((entry) => entry.command), ...MEDIA_TOOLS.map((tool) => tool.name)].map((name) => `premiere_${name}`),
   );
   assert.equal(matrix.workflowCoverage.adobeDocsCommit, matrix.provenance.commit);
   assert.equal(new Set(matrix.workflowCoverage.workflows.map(workflow => workflow.id)).size,

@@ -597,6 +597,10 @@ export class PremiereApi {
     const ref = await this.register(text, ['String'], { ownedValue: true });
     return { readOnly: true, value: ref, characters: text.length };
   }
+  /** Typed handle for a media item a named command already resolved in the active project. */
+  async mediaHandle(project: any, source: any): Promise<{ $ref: string }> {
+    return (await this.register(source, ['ClipProjectItem'], { projectId: project.guid.toString() })) as any;
+  }
   async context(args: BridgeArgs): Promise<Record<string, unknown>> {
     const project = await this.host.getActiveProject();
     if (!project) return { project: null, sequence: null };

@@ -172,6 +172,10 @@ export function validateArgs(command: unknown, value: unknown): BridgeArgs {
       validateRows(field.type, entry, field.min ?? 0, field.max ?? 50);
       valid = true;
     }
+    if (field.type === 'wordRanges') {
+      validateWordRanges(entry, field.max ?? 10);
+      valid = true;
+    }
     if (field.type === 'captions' || field.type === 'animations') {
       if (field.type === 'captions') validateCaptions(entry, field.max ?? 20);
       else validateAnimations(entry, field.max ?? 5);
@@ -265,6 +269,21 @@ export function validateRows(type: 'clips' | 'ranges', value: unknown, min: numb
       if (seen.has(key)) throw new BridgeError('INVALID_REQUEST', 'List each clip once.');
       seen.add(key);
     }
+  }
+}
+
+export interface WordRange { fromWord: number; toWord: number; expectedText: string }
+/** Word indices from get_sequence_transcript plus the words expected there. */
+export function validateWordRanges(value: unknown, max: number): asserts value is WordRange[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > max)
+    throw new BridgeError('INVALID_REQUEST', `Provide 1–${max} word ranges.`);
+  const index = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= 1000000;
+  for (const raw of value) {
+    const row = object(raw);
+    onlyKeys(row, ['fromWord', 'toWord', 'expectedText']);
+    if (!index(row.fromWord) || !index(row.toWord) || row.toWord < row.fromWord ||
+        typeof row.expectedText !== 'string' || !row.expectedText.trim() || row.expectedText.length > 2000)
+      throw new BridgeError('INVALID_REQUEST', 'Each word range needs fromWord, toWord and the expected text.');
   }
 }
 

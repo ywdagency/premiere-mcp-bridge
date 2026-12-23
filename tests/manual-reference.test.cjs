@@ -160,7 +160,8 @@ test('existing MCP tools retain exact names/count and API defaults; manual/all r
     t.after(async () => { await client.close(); await server.close(); });
     const [a, b] = InMemoryTransport.createLinkedPair(); await server.connect(b); await client.connect(a);
     const tools = (await client.listTools()).tools;
-    const expected = [...COMMAND_LIST.filter(c => !readOnly || c.readOnly).map(c => 'premiere_' + c.command), 'premiere_api_search', 'premiere_api_describe', 'premiere_api_coverage'];
+    const expected = [...COMMAND_LIST.filter(c => !readOnly || c.readOnly).map(c => 'premiere_' + c.command), 'premiere_api_search', 'premiere_api_describe', 'premiere_api_coverage',
+      'premiere_find_silence', 'premiere_find_audio_offset', 'premiere_check_export'];
     assert.deepEqual(tools.map(tool => tool.name).sort(), expected.sort());
     assert.equal(tools.find(tool => tool.name === 'premiere_api_search').annotations.openWorldHint, false);
     assert.equal(tools.find(tool => tool.name === 'premiere_api_describe').annotations.openWorldHint, true);

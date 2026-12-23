@@ -2,7 +2,7 @@ import { TIMELINE_COMMANDS } from './timeline-catalog';
 // Serializable command contracts: shared by MCP discovery and UXP validation.
 // Handlers are statically registered; never accept source code or undocumented member names.
 export interface Field {
-  type: 'string' | 'integer' | 'boolean' | 'strings' | 'names' | 'json' | 'ids' | 'binActions' | 'renderItems' | 'clips' | 'ranges' | 'captions' | 'animations';
+  type: 'string' | 'integer' | 'boolean' | 'strings' | 'names' | 'json' | 'ids' | 'binActions' | 'renderItems' | 'clips' | 'ranges' | 'wordRanges' | 'captions' | 'animations';
   required?: boolean;
   min?: number;
   max?: number;

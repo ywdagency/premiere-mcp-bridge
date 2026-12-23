@@ -28,3 +28,50 @@ export function transcriptPage(value: unknown, words: boolean, offset: number, l
     page: { offset, total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null },
   };
 }
+
+export interface SpokenWord { start: number; end: number; text: string }
+
+/** All spoken words in source seconds; separate punctuation joins the word before it. */
+export function transcriptWords(value: unknown): SpokenWord[] {
+  if (typeof value !== 'string' || !value.trim()) return [];
+  if (value.length > 5000000) throw new BridgeError('TRANSCRIPT_TOO_LARGE', 'The source transcript exceeds the bridge read limit.');
+  let source: { segments?: TranscriptSegment[] };
+  try { source = JSON.parse(value); }
+  catch { throw new BridgeError('TRANSCRIPT_UNREADABLE', 'Premiere returned an unreadable transcript.'); }
+  const words: SpokenWord[] = [];
+  for (const segment of Array.isArray(source?.segments) ? source.segments : [])
+    for (const word of Array.isArray(segment?.words) ? segment.words : []) {
+      const text = typeof word?.text === 'string' ? word.text.trim() : '';
+      if (!text) continue;
+      const last = words[words.length - 1];
+      if (last && /^[^\p{L}\p{N}]+$/u.test(text) && !/^[&+$€£%#@]/.test(text)) { last.text += text; continue; }
+      if (typeof word.start !== 'number' || typeof word.duration !== 'number' ||
+          !Number.isFinite(word.start + word.duration) || word.start < 0 || word.duration < 0) continue;
+      words.push({ start: word.start, end: word.start + word.duration, text: text.slice(0, 200) });
+    }
+  return words;
+}
+
+export interface TimedText { start: bigint; end: bigint; text: string }
+
+/** Group timed words into caption rows at sentence ends, pauses and length limits. */
+export function captionRows(words: TimedText[], maxWords: number, maxChars: number, pause: bigint): TimedText[] {
+  const rows: TimedText[] = [];
+  let count = 0;
+  for (const word of words) {
+    const row = rows[rows.length - 1];
+    if (row && count < maxWords && row.text.length + 1 + word.text.length <= maxChars &&
+        word.start - row.end < pause && !/[.!?…]["'»”)]*$/.test(row.text)) {
+      row.text += ` ${word.text}`;
+      row.end = word.end;
+      count++;
+    } else {
+      rows.push({ ...word });
+      count = 1;
+    }
+  }
+  // Hold a row over a short pause so captions do not flicker.
+  for (let i = 0; i + 1 < rows.length; i++)
+    if (rows[i + 1].start - rows[i].end < pause) rows[i].end = rows[i + 1].start;
+  return rows;
+}

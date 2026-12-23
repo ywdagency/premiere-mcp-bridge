@@ -79,6 +79,10 @@ export async function findProjectItem(host: OrganizationHost, project: any, id: 
     throw new BridgeError('ITEM_NOT_FOUND', 'No media or sequence item has this ID. Read get_project_items again.');
   return item.native;
 }
+/** Every non-bin item in Project-panel order, for media checks. */
+export async function listProjectItems(host: OrganizationHost, project: any): Promise<Array<{ id: string; name: string; native: any }>> {
+  return [...(await inventory(host, project, () => {})).items.values()].filter((item) => !item.folder);
+}
 export async function getProjectItems(
   host: OrganizationHost, project: any, args: BridgeArgs, check: () => void,
 ): Promise<Record<string, unknown>> {

@@ -1,15 +1,19 @@
 // Handlers for the named editing commands. Only fixed, documented Premiere members.
 // Writes keep the bridge rules: exact preconditions, locked transactions.
-import { AnimationRow, BridgeArgs, BridgeError, CaptionRow } from './bridge-protocol';
+import { AnimationRow, BridgeArgs, BridgeError, CaptionRow, WordRange } from './bridge-protocol';
 import type { PremiereApi, ApiHost } from './api-runtime';
-import { findProjectItem } from './project-organization';
-import { transcriptPage } from './transcript-inspection';
+import { findProjectItem, listProjectItems } from './project-organization';
+import { captionRows, SpokenWord, TimedText, transcriptPage, transcriptWords } from './transcript-inspection';
 import { versionSupported } from './api-policy';
 
 type Kind = 'video' | 'audio';
 interface Clip { native: any; start: bigint; end: bigint; sourceIn: bigint; sourceOut: bigint; itemId: string; index: number }
 interface Track { kind: Kind; index: number; native: any; clips: Clip[] }
 interface Range { start: bigint; end: bigint }
+interface TimelineWord extends TimedText { clipIndex: number }
+interface Key { ticks: string; value: unknown; mode?: unknown }
+interface KeyedParam { param: any; name: string; varying: boolean; keys: Key[] }
+interface CopiedParam { index: number; name: string; value?: unknown; keys?: Array<{ at: bigint; value: unknown; mode?: unknown }> }
 
 const MAX_TRACKS = 64;
 const MAX_CLIPS = 200; // splitting and cutting: many native calls inside one request deadline
@@ -23,6 +27,11 @@ const INTRINSIC: Record<AnimationRow['property'], { component: string; index: nu
   opacity: { component: 'AE.ADBE Opacity', index: 0, name: 'Opacity' },
 };
 const EASING: Record<string, string> = { linear: 'LINEAR', ease: 'BEZIER', hold: 'HOLD' };
+const TICKS_PER_MICROSECOND = 254016n;
+const SPEECH_PAUSE = 600000n * TICKS_PER_MICROSECOND; // starts a new caption
+const MAX_KEYFRAMES = 200;
+// Every clip has these; they cannot be added as effects.
+const INTRINSIC_COMPONENT = /^(AE\.ADBE (Motion|Opacity)$|Internal )/;
 const CAPTION_RESERVE_MS = 6000; // time kept to finish the current caption and verify
 const fail = (code: string, message: string): never => { throw new BridgeError(code, message); };
 const clipped = (value: unknown, max = 256): string => String(value ?? '').slice(0, max);
@@ -212,8 +221,8 @@ export class TimelineCommands {
     if (typeof v.red === 'number') return { red: v.red, green: v.green, blue: v.blue, alpha: v.alpha };
     return null;
   }
-  private keyframeTicks(param: any): string[] {
-    try { return (param.getKeyframeListAsTickTimes() ?? []).slice(0, 50).map((t: any) => t.ticks); }
+  private keyframeTicks(param: any, maximum = 50): string[] {
+    try { return (param.getKeyframeListAsTickTimes() ?? []).slice(0, maximum).map((t: any) => t.ticks); }
     catch { return []; }
   }
   async listClipEffects(args: BridgeArgs): Promise<Record<string, unknown>> {
@@ -322,6 +331,141 @@ export class TimelineCommands {
     if (this.supports('26.3') && !(await this.ppro.Transcript.hasTranscript(source))) return { ...base, available: false };
     const text = await this.ppro.Transcript.exportToJSON(source);
     return { ...base, ...transcriptPage(text, args.granularity === 'words', (args.offset as number) ?? 0, (args.limit as number) ?? 20) };
+  }
+
+  // Speech on the timeline
+
+  private async speech(sequence: any, args: BridgeArgs): Promise<{ words: TimelineWord[]; missing: Array<Record<string, unknown>> }> {
+    const track = await this.track(sequence, args.trackType as Kind, args.trackIndex as number);
+    const frame = await this.frame(sequence), natives = this.items(track);
+    if (natives.length > MAX_READ_CLIPS) fail('EDIT_LIMIT', `This operation supports at most ${MAX_READ_CLIPS} clips on one track.`);
+    const sources = new Map<string, SpokenWord[] | null>();
+    const words: TimelineWord[] = [], missing: Array<Record<string, unknown>> = [];
+    const snap = (at: bigint) => (at + frame / 2n) / frame * frame;
+    for (const [index, native] of natives.entries()) {
+      const clip = await this.observe(native, index);
+      if (await native.getSpeed() !== 1 || await native.isSpeedReversed()) { missing.push({ clipIndex: index, reason: 'speed_changed' }); continue; }
+      if (!sources.has(clip.itemId)) {
+        let source: any = null;
+        try { source = this.ppro.ClipProjectItem.cast(await native.getProjectItem()); } catch { /* Not media. */ }
+        sources.set(clip.itemId, source && await this.ppro.Transcript.hasTranscript(source)
+          ? transcriptWords(await this.ppro.Transcript.exportToJSON(source)) : null);
+      }
+      const spoken = sources.get(clip.itemId);
+      if (!spoken?.length) { missing.push({ clipIndex: index, reason: 'no_transcript' }); continue; }
+      const at = (value: number) => BigInt(Math.round(value * 1e6)) * TICKS_PER_MICROSECOND;
+      for (const word of spoken) {
+        const from = at(word.start), to = at(word.end), middle = (from + to) / 2n;
+        if (middle < clip.sourceIn || middle >= clip.sourceIn + clip.end - clip.start) continue;
+        const place = (time: bigint) => {
+          const moved = clip.start + time - clip.sourceIn;
+          return snap(moved < clip.start ? clip.start : moved > clip.end ? clip.end : moved);
+        };
+        const previous = words[words.length - 1];
+        let start = place(from), end = place(to);
+        if (previous && start < previous.end) start = previous.end;
+        if (end <= start) end = start + frame;
+        words.push({ start, end, text: word.text, clipIndex: index });
+      }
+    }
+    return { words, missing };
+  }
+  private captions(words: TimelineWord[], args: BridgeArgs): TimedText[] {
+    return captionRows(words, (args.maxWords as number) ?? 6, (args.maxChars as number) ?? 42, SPEECH_PAUSE);
+  }
+  async getSequenceTranscript(args: BridgeArgs): Promise<Record<string, unknown>> {
+    const project = await this.project(args), sequence = await this.sequence(project, args);
+    const { words, missing } = await this.speech(sequence, args);
+    const captions = args.granularity === 'captions';
+    const from = (args.offset as number) ?? 0, size = (args.limit as number) ?? 50;
+    const all: TimedText[] = captions ? this.captions(words, args) : words;
+    const rows = all.slice(from, from + size).map((row, i) => ({
+      [captions ? 'captionIndex' : 'wordIndex']: from + i, startTicks: String(row.start), endTicks: String(row.end), text: row.text,
+      ...(captions ? {} : { clipIndex: (row as TimelineWord).clipIndex }) }));
+    return this.result(project, sequence, { readOnly: true, available: words.length > 0, rows, total: all.length,
+      nextOffset: from + rows.length < all.length ? from + rows.length : null,
+      clipsWithoutWords: missing.slice(0, 50) });
+  }
+  async cutWords(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { sequence } = await this.target(args, expiresAt);
+    const { words } = await this.speech(sequence, args);
+    const ranges = (args.words as unknown as WordRange[]).map(({ fromWord, toWord, expectedText }) => {
+      const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+      if (toWord >= words.length || plain(words.slice(fromWord, toWord + 1).map((w) => w.text).join(' ')) !== plain(expectedText))
+        fail('TRANSCRIPT_CHANGED', 'The words at these indices differ from expectedText. Read get_sequence_transcript again.');
+      const last = words[toWord], next = words[toWord + 1];
+      return { startTicks: String(words[fromWord].start),
+        endTicks: String(next && next.clipIndex === last.clipIndex ? next.start : last.end) };
+    });
+    return { ...await this.cutRanges({ ...args, ranges }, expiresAt), ranges };
+  }
+
+  // Source media
+
+  async listOfflineMedia(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const project = await this.project(args);
+    const all = await listProjectItems(this.host, project);
+    const size = (args.limit as number) ?? 25, items: Record<string, unknown>[] = [];
+    let at = (args.offset as number) ?? 0;
+    for (; at < all.length && items.length < size && Date.now() < expiresAt - 5000; at++) {
+      let source: any = null, offline = false;
+      try { source = this.ppro.ClipProjectItem.cast(all[at].native); offline = !!(await source?.isOffline()); } catch { continue; }
+      if (!offline) continue;
+      let path = '';
+      try { path = String(await source.getMediaFilePath() ?? ''); } catch { /* Unknown original name. */ }
+      items.push({ itemId: all[at].id, name: clipped(all[at].name), fileName: clipped(path.split(/[\\/]/).pop() || all[at].name) });
+    }
+    return { readOnly: true, projectId: project.guid.toString(), items, checkedItems: at, totalItems: all.length,
+      nextOffset: at < all.length ? at : null };
+  }
+  private async writableSource(args: BridgeArgs, expiresAt: number): Promise<{ project: any; source: any }> {
+    this.gate(expiresAt);
+    const project = await this.project(args), { source } = await this.sourceItem(project, args);
+    return { project, source };
+  }
+  async transcribeClip(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { project, source } = await this.writableSource(args, expiresAt);
+    if (args.replace !== true && await this.ppro.Transcript.hasTranscript(source))
+      fail('TRANSCRIPT_EXISTS', 'This item already has a transcript. Read it, or pass replace=true.');
+    if (!await this.ppro.Transcript.isLanguagePackAvailable(args.language))
+      fail('LANGUAGE_PACK_MISSING', 'This speech-to-text language is not installed. Ask the human to install it in Premiere.');
+    const handle = await this.api.mediaHandle(project, source);
+    return this.job(args, expiresAt, 'Transcript.transcribeClipProjectItem',
+      { clipProjectItem: { $ref: handle.$ref }, options: { language: args.language } });
+  }
+  async createSubclip(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (BigInt(args.startTicks as string) >= BigInt(args.endTicks as string)) fail('INVALID_REQUEST', 'startTicks must be before endTicks.');
+    if (args.takeVideo === false && args.takeAudio === false) fail('INVALID_REQUEST', 'Keep video, audio or both.');
+    const { project, source } = await this.writableSource(args, expiresAt);
+    const before = new Set((await listProjectItems(this.host, project)).map((entry) => entry.id));
+    this.transaction(project, expiresAt, 'MCP: create subclip', () => [source.createSubClipAction(args.name, this.time(args.startTicks),
+      this.time(args.endTicks), args.hardBoundaries === true, { takeVideo: args.takeVideo !== false, takeAudio: args.takeAudio !== false })]);
+    const created = (await listProjectItems(this.host, project)).filter((entry) => !before.has(entry.id));
+    if (created.length !== 1) fail('OPERATION_OUTCOME_UNKNOWN', 'The new subclip was not confirmed. Inspect the Project panel.');
+    return { projectId: args.projectId, sourceItemId: args.itemId, itemId: created[0].id, name: clipped(created[0].name), saved: false };
+  }
+  async attachProxy(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { source } = await this.writableSource(args, expiresAt);
+    if (!await source.canProxy()) fail('PROXY_NOT_SUPPORTED', 'Premiere cannot attach a proxy to this item.');
+    if (args.replace !== true && await source.hasProxy()) fail('PROXY_EXISTS', 'This item already has a proxy. Pass replace=true to replace it.');
+    const file = await this.host.path(args.path as string, 'read');
+    this.gate(expiresAt);
+    if (!await source.attachProxy(file, false)) fail('HOST_WRITE_FAILED', 'Premiere refused this proxy. Its duration and audio channels must match the source.');
+    if (!await source.hasProxy()) fail('OPERATION_OUTCOME_UNKNOWN', 'The proxy was not confirmed. Inspect the item.');
+    return { projectId: args.projectId, itemId: args.itemId, hasProxy: true, undoable: false, saved: false };
+  }
+  async relinkMedia(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { source } = await this.writableSource(args, expiresAt);
+    if (args.replaceOnline !== true && !await source.isOffline())
+      fail('MEDIA_ONLINE', 'This media is not missing. Pass replaceOnline=true to swap it on purpose.');
+    if (!await source.canChangeMediaPath()) fail('RELINK_NOT_SUPPORTED', 'Premiere cannot change the file of this item.');
+    const file = await this.host.path(args.path as string, 'read');
+    this.gate(expiresAt);
+    if (!await source.changeMediaFilePath(file, false)) fail('HOST_WRITE_FAILED', 'Premiere refused this file. It must match the original media.');
+    const same = (path: unknown) => String(path).replace(/\\/g, '/').normalize('NFC');
+    if (await source.isOffline() || same(await source.getMediaFilePath()) !== same(file))
+      fail('OPERATION_OUTCOME_UNKNOWN', 'The new media file was not confirmed. Inspect the item.');
+    return { projectId: args.projectId, itemId: args.itemId, offline: false, undoable: false, saved: false };
   }
 
   // UI state
@@ -642,6 +786,220 @@ export class TimelineCommands {
     return this.result(project, sequence, { keyframeTicks: this.keyframeTicks(param) });
   }
 
+  /** Replace a parameter's keyframes with exactly these, then confirm them. */
+  private writeKeyframes(project: any, expiresAt: number, label: string, targets: KeyedParam[]): void {
+    const replaced = targets.filter((t) => t.varying);
+    if (replaced.length) this.transaction(project, expiresAt, `MCP: clear ${label}`,
+      () => replaced.map((t) => t.param.createSetTimeVaryingAction(false)));
+    this.transaction(project, expiresAt, `MCP: enable ${label}`, () => targets.map((t) => t.param.createSetTimeVaryingAction(true)));
+    this.transaction(project, expiresAt, `MCP: ${label}`, () => targets.flatMap((t) => t.keys.map((k) => {
+      const keyframe = t.param.createKeyframe(this.nativeValue(k.value));
+      keyframe.position = this.time(k.ticks);
+      return t.param.createAddKeyframeAction(keyframe);
+    })));
+    const eased = targets.flatMap((t) => t.keys.filter((k) => k.mode !== undefined).map((k) =>
+      () => t.param.createSetInterpolationAtKeyframeAction(this.time(k.ticks), k.mode, true)));
+    if (eased.length) this.transaction(project, expiresAt, `MCP: ${label} easing`, () => eased.map((make) => make()));
+    // Turning keyframes on may add one at the playhead, as the stopwatch does in the UI.
+    const wanted = (t: KeyedParam) => new Set(t.keys.map((k) => k.ticks));
+    const extra = targets.flatMap((t) => this.keyframeTicks(t.param, MAX_KEYFRAMES + 1).filter((ticks) => !wanted(t).has(ticks))
+      .map((ticks) => () => t.param.createRemoveKeyframeAction(this.time(ticks), true)));
+    if (extra.length) this.transaction(project, expiresAt, `MCP: ${label} cleanup`, () => extra.map((make) => make()));
+    for (const t of targets) {
+      const current = this.keyframeTicks(t.param, MAX_KEYFRAMES + 1), expected = wanted(t);
+      if (current.length !== expected.size || current.some((ticks) => !expected.has(ticks)))
+        fail('ANIMATION_VERIFICATION_FAILED', `The ${t.name} keyframes were not confirmed.`);
+    }
+  }
+  private keyBase(clip: Clip, timeBase: unknown): bigint {
+    return timeBase === 'clip' ? 0n : timeBase === 'sequence' ? clip.start : clip.sourceIn;
+  }
+
+  /** Plain value that can be written back, or undefined for text, custom and unreadable data. */
+  private copyable(value: any): unknown {
+    const v = this.unwrap(value);
+    if (typeof v === 'boolean' || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v))) return v;
+    if (Array.isArray(v) && v.length === 2) return v;
+    if (typeof v?.x === 'number' && typeof v.y === 'number') return [v.x, v.y];
+    if (typeof v?.red === 'number') return { red: v.red, green: v.green, blue: v.blue, alpha: v.alpha };
+    return undefined;
+  }
+  private async readParams(component: any, skipped: Set<string>): Promise<CopiedParam[]> {
+    const params: CopiedParam[] = [];
+    const count = Math.min(await component.getParamCount(), 200);
+    for (let index = 0; index < count; index++) {
+      const param = await component.getParam(index), name = clipped(param.displayName, 128);
+      const skip = () => { if (name.trim()) skipped.add(name); };
+      try {
+        if (!await param.isTimeVarying()) {
+          const value = this.copyable(await param.getStartValue());
+          if (value === undefined) skip(); else params.push({ index, name, value });
+          continue;
+        }
+        const times: any[] = param.getKeyframeListAsTickTimes() ?? [], keys: NonNullable<CopiedParam['keys']> = [];
+        if (!times.length || times.length > MAX_KEYFRAMES) { skip(); continue; }
+        for (const time of times) {
+          const keyframe = param.getKeyframePtr(time);
+          const value = this.copyable(keyframe?.value ?? await param.getValueAtTime(time));
+          if (value === undefined) break;
+          keys.push({ at: BigInt(time.ticks), value, mode: await keyframe?.getTemporalInterpolationMode?.() });
+        }
+        if (keys.length === times.length) params.push({ index, name, keys }); else skip();
+      } catch { skip(); }
+    }
+    return params;
+  }
+  async copyEffects(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { project, sequence } = await this.target(args, expiresAt);
+    const source = await this.locate(sequence, args), video = args.trackType === 'video';
+    const observed = await this.observe(source, args.clipIndex as number);
+    const targets: Array<{ native: any; shift: bigint; chain: any; before: number }> = [];
+    for (const locator of args.targets as BridgeArgs[]) {
+      if (locator.trackType !== args.trackType) fail('UNSUPPORTED_MEDIA', 'Copy effects between clips of the same track type.');
+      if (locator.trackIndex === args.trackIndex && locator.clipIndex === args.clipIndex) fail('INVALID_REQUEST', 'A clip cannot be its own target.');
+      const native = await this.locate(sequence, locator), chain = await native.getComponentChain();
+      const clip = await this.observe(native, locator.clipIndex as number);
+      targets.push({ native, chain, before: await chain.getComponentCount(),
+        shift: this.keyBase(clip, args.timeBase) - this.keyBase(observed, args.timeBase) });
+    }
+    const available = new Set<string>(video
+      ? await this.ppro.VideoFilterFactory.getMatchNames() : await this.ppro.AudioFilterFactory.getDisplayNames());
+    const chain = await source.getComponentChain(), count = Math.min(await chain.getComponentCount(), 64);
+    const added: Array<{ name: string; matchName: string; params: CopiedParam[] }> = [];
+    const built: Array<{ matchName: string; params: CopiedParam[] }> = [];
+    const skippedParams = new Set<string>(), skippedEffects: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const component = await chain.getComponentAtIndex(i), matchName = String(await component.getMatchName());
+      const name = video ? matchName : String(await component.getDisplayName());
+      const intrinsic = INTRINSIC_COMPONENT.test(matchName);
+      if (intrinsic ? args.what === 'effects' : args.what === 'motion') continue;
+      if (intrinsic) built.push({ matchName, params: await this.readParams(component, skippedParams) });
+      else if (available.has(name)) added.push({ name, matchName, params: await this.readParams(component, skippedParams) });
+      else skippedEffects.push(clipped(name));
+    }
+    if (!added.length && !built.length) fail('NOTHING_TO_COPY', 'The source clip has no effects of this kind that can be copied.');
+    const find = async (native: any, matchName: string, from = 0): Promise<any> => {
+      const own = await native.getComponentChain(), total = await own.getComponentCount();
+      for (let i = from; i < total; i++) {
+        const component = await own.getComponentAtIndex(i);
+        if (await component.getMatchName() === matchName) return component;
+      }
+      return null;
+    };
+    for (const target of targets)
+      for (const { matchName, params } of built) {
+        const component = await find(target.native, matchName);
+        if (!component) { skippedEffects.push(clipped(matchName)); continue; }
+        for (const { index, name } of params) {
+          let varying = false;
+          try { varying = !!(await (await component.getParam(index)).isTimeVarying()); } catch { /* Not keyframeable. */ }
+          if (varying && args.replace !== true) fail('PARAM_IS_KEYFRAMED', `${name} on a target already has keyframes. Pass replace=true to replace them.`);
+        }
+      }
+    const tracked = this.tracking(project), unconfirmed = new Set<string>();
+    return this.multiStep(async () => {
+      if (added.length) {
+        const components: Array<{ chain: any; component: any }> = [];
+        for (const target of targets) for (const { name } of added) components.push({ chain: target.chain, component: video
+          ? await this.ppro.VideoFilterFactory.createComponent(name)
+          : await this.ppro.AudioFilterFactory.createComponentByDisplayName(name, target.native) });
+        this.transaction(tracked.project, expiresAt, 'MCP: copy effects', () => components.map((c) => c.chain.createAppendComponentAction(c.component)));
+      }
+      for (const target of targets) {
+        const own = await target.native.getComponentChain();
+        if (await own.getComponentCount() !== target.before + added.length)
+          fail('OPERATION_OUTCOME_UNKNOWN', 'The copied effects were not confirmed on a target clip.');
+        const pairs: Array<{ component: any; params: CopiedParam[] }> = [];
+        for (const { matchName, params } of built) {
+          const component = await find(target.native, matchName);
+          if (component) pairs.push({ component, params });
+        }
+        for (const [i, { matchName, params }] of added.entries()) {
+          const component = await own.getComponentAtIndex(target.before + i);
+          if (await component.getMatchName() !== matchName) fail('OPERATION_OUTCOME_UNKNOWN', 'A copied effect is not where it was added. Inspect the target clip.');
+          pairs.push({ component, params });
+        }
+        const values: Array<{ param: any; name: string; value: unknown; keyframe: any; varying: boolean }> = [], keyed: KeyedParam[] = [];
+        for (const { component, params } of pairs)
+          for (const { index, name, value, keys } of params) {
+            const param = await component.getParam(index);
+            let varying = false;
+            try { varying = !!(await param.isTimeVarying()); } catch { /* Not keyframeable. */ }
+            if (keys) {
+              keyed.push({ param, name, varying, keys: keys.map((k) => ({ ticks: String(k.at + target.shift), value: k.value, mode: k.mode })) });
+              continue;
+            }
+            if (!varying && this.sameValue(this.copyable(await param.getStartValue()), value)) continue;
+            try { values.push({ param, name, value, varying, keyframe: param.createKeyframe(this.nativeValue(value)) }); }
+            catch { skippedParams.add(name); }
+          }
+        const still = values.filter((v) => v.varying);
+        if (still.length) this.transaction(tracked.project, expiresAt, 'MCP: clear target keyframes',
+          () => still.map((v) => v.param.createSetTimeVaryingAction(false)));
+        if (values.length) this.transaction(tracked.project, expiresAt, 'MCP: copy effect values',
+          () => values.map((v) => v.param.createSetValueAction(v.keyframe, true)));
+        for (const v of values)
+          if (!this.sameValue(this.copyable(await v.param.getStartValue()), v.value)) unconfirmed.add(v.name);
+        if (keyed.length) this.writeKeyframes(tracked.project, expiresAt, 'copied keyframes', keyed);
+      }
+      return this.result(project, sequence, { targets: targets.length, copiedEffects: added.map((e) => clipped(e.name)),
+        copiedProperties: built.map((e) => clipped(e.matchName)), skippedEffects: [...new Set(skippedEffects)].slice(0, 30),
+        skippedParameters: [...skippedParams].slice(0, 30), unconfirmedParameters: [...unconfirmed].slice(0, 30),
+        timeBase: args.timeBase ?? 'source' });
+    }, tracked.started);
+  }
+  private sameValue(a: unknown, b: unknown): boolean {
+    if (typeof a === 'number' && typeof b === 'number') return Math.abs(a - b) <= 1e-4 * Math.max(1, Math.abs(b));
+    if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((v, i) => this.sameValue(v, b[i]));
+    if (a && b && typeof a === 'object' && typeof b === 'object')
+      return ['red', 'green', 'blue', 'alpha'].every((k) => this.sameValue((a as any)[k], (b as any)[k]));
+    return a === b;
+  }
+
+  /** Volume level of an audio clip; Premiere stores it as a 0-1 gain. */
+  private async volume(clip: any): Promise<{ param: any; level: number }> {
+    const chain = await clip.getComponentChain(), count = Math.min(await chain.getComponentCount(), 64);
+    for (let c = 0; c < count; c++) {
+      const component = await chain.getComponentAtIndex(c), matchName = String(await component.getMatchName());
+      if (!/volume/i.test(matchName) || /channel/i.test(matchName)) continue;
+      const params: any[] = [], total = Math.min(await component.getParamCount(), 20);
+      for (let p = 0; p < total; p++) {
+        const param = await component.getParam(p);
+        const level = this.copyable(await param.getStartValue());
+        if (typeof level === 'number' && await param.areKeyframesSupported()) params.push({ param, level });
+      }
+      const found = params.find((p) => p.param.displayName === 'Level') ?? params[0];
+      if (found) return found;
+    }
+    return fail('PARAM_NOT_FOUND', 'No volume level was found on this clip.');
+  }
+  async fadeAudio(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const fadeIn = BigInt((args.fadeInTicks as string) ?? '0'), fadeOut = BigInt((args.fadeOutTicks as string) ?? '0');
+    if (fadeIn === 0n && fadeOut === 0n) fail('INVALID_REQUEST', 'Provide fadeInTicks and/or fadeOutTicks.');
+    const { project, sequence } = await this.target(args, expiresAt);
+    const mode = this.ppro.Constants.InterpolationMode.LINEAR, targets: KeyedParam[] = [];
+    for (const locator of args.clips as BridgeArgs[]) {
+      if (locator.trackType !== 'audio') fail('UNSUPPORTED_MEDIA', 'Only audio clips can fade in volume.');
+      const native = await this.locate(sequence, locator), clip = await this.observe(native, locator.clipIndex as number);
+      const length = clip.end - clip.start, base = this.keyBase(clip, args.timeBase);
+      if (fadeIn + fadeOut > length) fail('INVALID_REQUEST', 'The fades are longer than a listed clip.');
+      const { param, level } = await this.volume(native);
+      if (await param.isTimeVarying()) fail('PARAM_IS_KEYFRAMED', 'A listed clip already has volume keyframes. Remove them first.');
+      if (!(level > 0 && level <= 1)) fail('UNSUPPORTED_LEVEL', 'The volume of a listed clip is silent or has an unexpected scale.');
+      const keys = new Map<bigint, number>();
+      if (fadeIn > 0n) { keys.set(0n, 0); keys.set(fadeIn, level); }
+      if (fadeOut > 0n) { keys.set(length - fadeOut, level); keys.set(length, 0); }
+      targets.push({ param, name: 'volume', varying: false,
+        keys: [...keys].map(([offset, value]) => ({ ticks: String(base + offset), value, mode })) });
+    }
+    const tracked = this.tracking(project);
+    return this.multiStep(async () => {
+      this.writeKeyframes(tracked.project, expiresAt, 'audio fade', targets);
+      return this.result(project, sequence, { faded: targets.length, fadeInTicks: String(fadeIn), fadeOutTicks: String(fadeOut),
+        timeBase: args.timeBase ?? 'source' });
+    }, tracked.started);
+  }
+
   async addTransition(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (args.trackType !== 'video') fail('UNSUPPORTED_MEDIA', 'Premiere UXP can add video transitions only.');
     const { project, sequence } = await this.target(args, expiresAt);
@@ -884,6 +1242,18 @@ export class TimelineCommands {
     }, () => started);
   }
 
+  async addTranscriptCaptions(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    const { sequence } = await this.target(args, expiresAt);
+    const { words, missing } = await this.speech(sequence, args);
+    const rows = this.captions(words, args), first = (args.firstCaption as number) ?? 0;
+    if (first >= rows.length) fail('NOTHING_TO_CAPTION', rows.length ? 'firstCaption is after the last caption.' : 'No transcribed speech was found on this track.');
+    const captions = rows.slice(first, first + 20).map((r) => ({ startTicks: String(r.start), endTicks: String(r.end), text: r.text }));
+    const result = await this.addCaptions({ ...args, captions }, expiresAt);
+    const next = first + (result.added as number);
+    delete result.nextRow;
+    return { ...result, total: rows.length, nextCaption: next < rows.length ? next : null, clipsWithoutWords: missing.slice(0, 50) };
+  }
+
   private async intrinsic(clip: any, property: AnimationRow['property']): Promise<any> {
     const spec = INTRINSIC[property], chain = await clip.getComponentChain();
     const count = Math.min(await chain.getComponentCount(), 64);
@@ -911,43 +1281,23 @@ export class TimelineCommands {
     const clip = await this.locate(sequence, args);
     const observed = await this.observe(clip, args.clipIndex as number);
     const animations = args.animations as unknown as AnimationRow[];
-    const base = args.timeBase === 'clip' ? 0n : args.timeBase === 'sequence' ? observed.start : observed.sourceIn;
-    const targets: Array<{ row: AnimationRow; param: any; current: unknown; varying: boolean }> = [];
+    const base = this.keyBase(observed, args.timeBase);
+    const mode = this.ppro.Constants.InterpolationMode[EASING[args.easing as string]];
+    const targets: Array<KeyedParam & { current: unknown }> = [];
     for (const row of animations) {
       if (row.keyframes.some((k) => BigInt(k.offsetTicks) > observed.end - observed.start))
         fail('INVALID_REQUEST', 'A keyframe lies after the end of the clip.');
       const { param, current } = await this.intrinsic(clip, row.property);
       const varying = !!(await param.isTimeVarying());
       if (varying && args.replace !== true) fail('PARAM_IS_KEYFRAMED', `${row.property} already has keyframes. Pass replace=true to replace them.`);
-      targets.push({ row, param, current, varying });
+      targets.push({ param, name: row.property, varying, current,
+        keys: row.keyframes.map((k) => ({ ticks: String(base + BigInt(k.offsetTicks)), value: k.value, mode })) });
     }
-    const at = (offset: string) => this.time(base + BigInt(offset));
-    const mode = this.ppro.Constants.InterpolationMode[EASING[args.easing as string]];
     const tracked = this.tracking(project);
     return this.multiStep(async () => {
-      const replaced = targets.filter((t) => t.varying);
-      if (replaced.length) this.transaction(tracked.project, expiresAt, 'MCP: clear animation',
-        () => replaced.map((t) => t.param.createSetTimeVaryingAction(false)));
-      this.transaction(tracked.project, expiresAt, 'MCP: enable animation', () => targets.map((t) => t.param.createSetTimeVaryingAction(true)));
-      this.transaction(tracked.project, expiresAt, 'MCP: animate clip', () => targets.flatMap((t) => t.row.keyframes.map((k) => {
-        const keyframe = t.param.createKeyframe(this.nativeValue(k.value));
-        keyframe.position = at(k.offsetTicks);
-        return t.param.createAddKeyframeAction(keyframe);
-      })));
-      this.transaction(tracked.project, expiresAt, 'MCP: animation easing', () => targets.flatMap((t) => t.row.keyframes.map((k) =>
-        t.param.createSetInterpolationAtKeyframeAction(at(k.offsetTicks), mode, true))));
-      // Turning keyframes on may add one at the playhead, as the stopwatch does in the UI.
-      const wanted = (t: { row: AnimationRow }) => new Set(t.row.keyframes.map((k) => String(at(k.offsetTicks).ticks)));
-      const extra = targets.flatMap((t) => this.keyframeTicks(t.param).filter((ticks) => !wanted(t).has(ticks))
-        .map((ticks) => () => t.param.createRemoveKeyframeAction(this.time(ticks), true)));
-      if (extra.length) this.transaction(tracked.project, expiresAt, 'MCP: animation cleanup', () => extra.map((make) => make()));
-      const properties = targets.map((t) => {
-        const keyframeTicks = this.keyframeTicks(t.param), expected = wanted(t);
-        if (keyframeTicks.length !== expected.size || keyframeTicks.some((ticks) => !expected.has(ticks)))
-          fail('ANIMATION_VERIFICATION_FAILED', `The ${t.row.property} keyframes were not confirmed.`);
-        return { property: t.row.property, before: t.current, keyframeTicks };
-      });
-      return this.result(project, sequence, { easing: args.easing, timeBase: args.timeBase ?? 'source', properties });
+      this.writeKeyframes(tracked.project, expiresAt, 'animation', targets);
+      return this.result(project, sequence, { easing: args.easing, timeBase: args.timeBase ?? 'source',
+        properties: targets.map((t) => ({ property: t.name, before: t.current, keyframeTicks: this.keyframeTicks(t.param) })) });
     }, tracked.started);
   }
 

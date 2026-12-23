@@ -193,7 +193,11 @@
         "premiere_api_apply_actions",
         "premiere_api_start_job",
         "premiere_api_get_job",
-        "premiere_get_clip_transcript"
+        "premiere_get_clip_transcript",
+        "premiere_transcribe_clip",
+        "premiere_get_sequence_transcript",
+        "premiere_cut_words",
+        "premiere_add_transcript_captions"
       ],
       "implementation": "routed",
       "nativeVerification": "Existing words and segments verified on Premiere 26.5. Generation and import lack a recorded native success.",
@@ -204,7 +208,7 @@
       "id": "silence-and-audio-levels",
       "title": "Find silence and cut pauses",
       "steps": [
-        { "tool": "premiere_get_clip_transcript", "purpose": "Read existing word timestamps with timeline ticks. Stop if the clip has no transcript." },
+        { "tool": "premiere_find_silence", "purpose": "Measure pauses on one audio track of the active sequence. Needs FFmpeg and media inside the project folder." },
         { "tool": "premiere_cut_ranges", "purpose": "Remove explicit frame-aligned ranges across all tracks. Read the timeline back to verify the cut." }
       ],
       "aliases": [
@@ -221,6 +225,8 @@
         "SequenceEditor#createRemoveItemsAction"
       ],
       "exposedTools": [
+        "premiere_find_silence",
+        "premiere_get_sequence_transcript",
         "premiere_get_clip_transcript",
         "premiere_cut_ranges",
         "premiere_split_clips",
@@ -228,8 +234,8 @@
         "premiere_api_apply_actions"
       ],
       "implementation": "partial",
-      "nativeVerification": "Not verified in Premiere for premiere_cut_ranges.",
-      "missing": "The cut tool takes explicit ranges on 1x clips. Transcript gaps are not acoustic measurements. The audited Premiere DOM does not expose an equivalent native audio level analysis or acoustic ripple command.",
+      "nativeVerification": "Not verified in Premiere for premiere_cut_ranges. FFmpeg measurement was tested on generated files.",
+      "missing": "The cut tool takes explicit ranges on 1x clips and cuts every track. Silence is measured on source files with FFmpeg, not by Premiere: clip volume, effects and other tracks are not considered. The audited Premiere DOM does not expose native audio level analysis.",
       "report": "docs/release/candidate-0.4.20.md"
     },
     {

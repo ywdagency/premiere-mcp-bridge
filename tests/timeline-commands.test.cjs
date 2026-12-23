@@ -43,6 +43,7 @@ function fixture({ linked = false } = {}) {
         displayName: p.name, isTimeVarying: () => p.varying, areKeyframesSupported: async () => true,
         getStartValue: async () => ({ value: { value: p.value } }),
         getKeyframeListAsTickTimes: () => p.keys.map((k) => tick(k.at)),
+        getKeyframePtr: (t) => { const k = p.keys.find((x) => x.at === t.ticks); return { value: { value: k.value }, getTemporalInterpolationMode: async () => k.mode }; },
         createKeyframe: (value) => ({ value: { value } }),
         createSetValueAction: (k) => action(() => { p.value = k.value.value; }),
         createSetTimeVaryingAction: (v) => action(() => { p.varying = v; p.keys = v && p.stopwatch ? [{ at: '7', value: p.value }] : []; }),
@@ -433,4 +434,136 @@ test('caption and animation contracts reject malformed rows', () => {
     [{ property: 'scale', keyframes: keys.slice(1) }], [{ property: 'scale', keyframes: keys.slice().reverse() }],
     [{ property: 'scale', keyframes: keys }, { property: 'scale', keyframes: keys }]])
     assert.throws(animate(rows), { code: 'INVALID_REQUEST' });
+});
+
+const SECOND = 254016000000n;
+// Two one-shot clips on a 25 fps grid; the second starts one second into its source.
+function withSpeech(f) {
+  const frame = SECOND / 25n;
+  f.sequence.getTimebase = async () => String(frame);
+  f.apiHost.version = '27.0.1';
+  f.module.ClipProjectItem = { cast: (x) => x };
+  const word = (text, start, duration) => ({ text, start, duration });
+  const media = [word('Hello', 0, 0.4), word('there', 0.4, 0.4), word('.', 0.8, 0), word('um', 1.2, 0.2), word('Now', 1.6, 0.4), word('go', 2, 0.4)];
+  const transcripts = { media: { segments: [{ words: media }] }, second: { segments: [{ words: [word('cut', 0.2, 0.3), word('Again', 1.2, 0.4)] }] } };
+  f.module.Transcript = { hasTranscript: async (x) => !!transcripts[x.getId()], exportToJSON: async (x) => JSON.stringify(transcripts[x.getId()]) };
+  pair(f, 0, 3n * SECOND, 0); pair(f, 3n * SECOND, 5n * SECOND, SECOND, 'second'); pair(f, 5n * SECOND, 6n * SECOND, 0, 'music');
+  return { frame, track: { trackType: 'audio', trackIndex: 0 } };
+}
+
+test('get_sequence_transcript maps source words to frame-aligned sequence time and lists clips without speech', async () => {
+  const f = fixture(); const { frame, track } = withSpeech(f);
+  const result = await f.run('getSequenceTranscript', track);
+  assert.deepEqual(result.rows.map((r) => r.text), ['Hello', 'there.', 'um', 'Now', 'go', 'Again']);
+  assert.ok(result.rows.every((r) => BigInt(r.startTicks) % frame === 0n && BigInt(r.endTicks) % frame === 0n));
+  assert.deepEqual([result.rows[5].startTicks, result.rows[5].clipIndex, result.rows[5].wordIndex], [String(SECOND * 32n / 10n), 1, 5]);
+  assert.deepEqual(result.clipsWithoutWords, [{ clipIndex: 2, reason: 'no_transcript' }]);
+  const captions = await f.run('getSequenceTranscript', { ...track, granularity: 'captions', maxWords: 2 });
+  assert.deepEqual(captions.rows.map((r) => r.text), ['Hello there.', 'um Now', 'go', 'Again']);
+  // A row is held over a short pause but not over a long one.
+  assert.equal(captions.rows[0].endTicks, captions.rows[1].startTicks);
+  assert.notEqual(captions.rows[2].endTicks, captions.rows[3].startTicks);
+  const page = await f.run('getSequenceTranscript', { ...track, offset: 4, limit: 1 });
+  assert.deepEqual([page.rows[0].text, page.nextOffset], ['go', 5]);
+});
+
+test('cut_words removes the word and its pause on all tracks and refuses changed text', async () => {
+  const f = fixture(); const { track } = withSpeech(f);
+  const cut = (words) => f.run('cutWords', { ...track, closeGaps: true, words });
+  await assert.rejects(cut([{ fromWord: 2, toWord: 2, expectedText: 'uh' }]), { code: 'TRANSCRIPT_CHANGED' });
+  await assert.rejects(cut([{ fromWord: 5, toWord: 6, expectedText: 'Again' }]), { code: 'TRANSCRIPT_CHANGED' });
+  assert.equal(f.transactions.length, 0);
+  const result = await cut([{ fromWord: 2, toWord: 2, expectedText: 'um' }]);
+  assert.equal(result.removedTicks, String(SECOND * 4n / 10n));
+  assert.deepEqual((await f.run('getSequenceTranscript', track)).rows.map((r) => r.text), ['Hello', 'there.', 'Now', 'go', 'Again']);
+  assert.deepEqual(f.layout()[0], f.layout()[1]);
+  assert.throws(() => validateArgs('cut_words', f.args({ ...track, closeGaps: true, words: [{ fromWord: 2, toWord: 1, expectedText: 'x' }] })), { code: 'INVALID_REQUEST' });
+});
+
+test('add_transcript_captions builds captions from speech and continues after a partial run', async () => {
+  const f = fixture(); const { track } = withSpeech(f); const t = withTemplate(f, { defaultLength: SECOND });
+  const args = { ...track, path: 'titles/sub.mogrt', videoTrackIndex: 1, maxWords: 2 };
+  const first = await f.commands.addTranscriptCaptions(f.args(args), Date.now() + 3000);
+  assert.deepEqual([first.added, first.total, first.nextCaption], [1, 4, 1]);
+  const rest = await f.run('addTranscriptCaptions', { ...args, firstCaption: first.nextCaption });
+  assert.deepEqual([rest.added, rest.nextCaption], [3, null]);
+  assert.deepEqual(t.texts().map((x) => x.value), ['Hello there.', 'um Now', 'go', 'Again']);
+  await assert.rejects(f.run('addTranscriptCaptions', { ...args, firstCaption: 4 }), { code: 'NOTHING_TO_CAPTION' });
+});
+
+test('copy_effects adds effects, values and shifted keyframes and reports what cannot be copied', async () => {
+  const f = fixture();
+  const from = f.clip(f.v, 0, 100, { sourceIn: 1000 }), to = f.clip(f.v, 100, 200, { sourceIn: 5000 });
+  from.components[0].params[0] = { name: 'Scale', value: 120, varying: true, keys: [{ at: '1000', value: 100, mode: 5 }, { at: '1050', value: 120, mode: 0 }] };
+  const blur = f.component('AE.Blur');
+  blur.params.splice(0, 1, { name: 'Blurriness', value: 40, varying: false, keys: [] }, { name: 'Curve', value: { data: 1 }, varying: false, keys: [] });
+  from.components.push(blur, f.component('AE.ADBE Text'));
+  f.module.VideoFilterFactory.createComponent = async (n) => { const c = f.component(n);
+    c.params.splice(0, 1, { name: 'Blurriness', value: 0, varying: false, keys: [] }, { name: 'Curve', value: { data: 0 }, varying: false, keys: [] }); return c; };
+  const call = (extra) => f.run('copyEffects', { ...f.locator(f.v, 0), targets: [f.locator(f.v, 1)], what: 'all', ...extra });
+  await assert.rejects(call({ targets: [f.locator(f.v, 0)] }), { code: 'INVALID_REQUEST' });
+  const result = await call();
+  assert.deepEqual([result.copiedEffects, result.copiedProperties, result.skippedEffects, result.skippedParameters, result.unconfirmedParameters],
+    [['AE.Blur'], ['AE.ADBE Motion'], ['AE.ADBE Text'], ['Curve'], []]);
+  assert.deepEqual(to.components.map((c) => c.matchName), ['AE.ADBE Motion', 'AE.Blur']);
+  assert.equal(to.components[1].params[0].value, 40);
+  assert.deepEqual(to.components[0].params[0].keys, [{ at: '5000', value: 100, mode: 5 }, { at: '5050', value: 120, mode: 0 }]);
+  const count = f.transactions.length;
+  await assert.rejects(call({ what: 'motion' }), { code: 'PARAM_IS_KEYFRAMED' });
+  assert.equal(f.transactions.length, count);
+  await call({ what: 'motion', replace: true });
+  assert.equal(to.components.length, 2);
+  await assert.rejects(f.run('copyEffects', { ...f.locator(f.v, 1), targets: [f.locator(f.v, 0)], what: 'effects', timeBase: 'clip' })
+    .then(() => f.run('copyEffects', { ...f.locator(f.v, 0), targets: [{ ...f.locator(f.v, 1), expectedEndTicks: '1' }], what: 'effects' })), { code: 'CLIP_CHANGED' });
+});
+
+test('fade_audio writes volume keyframes at both edges of every clip and refuses unsafe input', async () => {
+  const f = fixture(); const clips = [f.clip(f.a, 0, 100, { sourceIn: 1000 }), f.clip(f.a, 100, 150, { sourceIn: 3000 })];
+  f.module.Constants.InterpolationMode = { LINEAR: 0 };
+  for (const c of clips) {
+    const volume = f.component('Internal Volume Stereo');
+    volume.params.splice(0, 1, { name: 'Обход', value: false, varying: false, keys: [] }, { name: 'Уровень', value: 0.18, varying: false, keys: [], stopwatch: true });
+    c.components = [volume];
+  }
+  const targets = () => [f.locator(f.a, 0), f.locator(f.a, 1)];
+  await assert.rejects(f.run('fadeAudio', { clips: targets(), fadeInTicks: '30', fadeOutTicks: '30' }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('fadeAudio', { clips: targets() }), { code: 'INVALID_REQUEST' });
+  assert.equal(f.transactions.length, 0);
+  await f.run('fadeAudio', { clips: targets(), fadeInTicks: '10', fadeOutTicks: '40' });
+  const keys = (c) => c.components[0].params[1].keys.map((k) => [k.at, k.value]);
+  assert.deepEqual(keys(clips[0]), [['1000', 0], ['1010', 0.18], ['1060', 0.18], ['1100', 0]]);
+  assert.deepEqual(keys(clips[1]), [['3000', 0], ['3010', 0.18], ['3050', 0]]);
+  await assert.rejects(f.run('fadeAudio', { clips: targets(), fadeInTicks: '10' }), { code: 'PARAM_IS_KEYFRAMED' });
+});
+
+test('source tools create subclips, attach proxies, relink missing media and start transcription', async () => {
+  const f = fixture(); const { media, root } = withProject(f); f.apiHost.version = '27.0.1';
+  const items = [media]; root.getItems = async () => items;
+  media.createSubClipAction = (name, start, end, hard, options) => () => items.push({ name, getId: () => 'sub', made: [start.ticks, end.ticks, hard, options] });
+  const sub = await f.run('createSubclip', { itemId: 'media', name: 'Answer', startTicks: '10', endTicks: '50', takeAudio: false });
+  assert.deepEqual([sub.itemId, items[1].made], ['sub', ['10', '50', false, { takeVideo: true, takeAudio: false }]]);
+  await assert.rejects(f.run('createSubclip', { itemId: 'media', name: 'x', startTicks: '5', endTicks: '5' }), { code: 'INVALID_REQUEST' });
+
+  let proxy = null, path = '/old/take.mov', offline = false;
+  Object.assign(media, { canProxy: async () => true, hasProxy: async () => !!proxy, attachProxy: async (p, high) => { assert.equal(high, false); proxy = p; return true; },
+    canChangeMediaPath: async () => true, isOffline: async () => offline, getMediaFilePath: async () => path,
+    changeMediaFilePath: async (p) => { path = p; offline = false; return true; } });
+  await f.run('attachProxy', { itemId: 'media', path: 'proxy/take.mov' });
+  assert.equal(proxy, '/root/proxy/take.mov');
+  await assert.rejects(f.run('attachProxy', { itemId: 'media', path: 'proxy/b.mov' }), { code: 'PROXY_EXISTS' });
+  await assert.rejects(f.run('relinkMedia', { itemId: 'media', path: 'footage/take.mov' }), { code: 'MEDIA_ONLINE' });
+  assert.equal(path, '/old/take.mov');
+  offline = true;
+  assert.deepEqual((await f.run('listOfflineMedia', {})).items, [{ itemId: 'media', name: 'take.mov', fileName: 'take.mov' }]);
+  assert.equal((await f.run('relinkMedia', { itemId: 'media', path: 'footage/take.mov' })).offline, false);
+  assert.equal(path, '/root/footage/take.mov');
+
+  const started = [];
+  Object.assign(f.module.Transcript, { isLanguagePackAvailable: (l) => l === 'en-US', transcribeClipProjectItem: async (...a) => { started.push(a); return true; } });
+  const speak = (extra) => f.run('transcribeClip', { itemId: 'media', language: 'en-US', ...extra });
+  await assert.rejects(speak(), { code: 'TRANSCRIPT_EXISTS' });
+  await assert.rejects(speak({ replace: true, language: 'ru-RU' }), { code: 'LANGUAGE_PACK_MISSING' });
+  assert.equal(started.length, 0);
+  assert.ok((await speak({ replace: true })).jobId);
+  assert.deepEqual(started, [[media, { language: 'en-US' }]]);
 });

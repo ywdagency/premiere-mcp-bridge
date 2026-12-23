@@ -73,8 +73,8 @@ export function createDispatcher(
           'Premiere did not return a confirmed result. Inspect Premiere before another write.',
         );
       }
-      // Export jobs keep their own handles; edits expire observations of the sequence.
-      if (!spec.readOnly && !request.command.startsWith('export_')) api!.afterLegacyWrite(request.args);
+      // Jobs keep their own handles; edits expire observations of the sequence.
+      if (!spec.readOnly && !request.command.startsWith('export_') && request.command !== 'transcribe_clip') api!.afterLegacyWrite(request.args);
       return { readOnly: spec.readOnly, ...result,
         ...(request.args.operationId ? { operationId: request.args.operationId } : {}) };
     };
@@ -197,6 +197,16 @@ export function createDispatcher(
     set_graphic_text: timeline('setGraphicText'),
     animate_clip: timeline('animateClip'),
     export_frame: timeline('exportFrame'),
+    get_sequence_transcript: timeline('getSequenceTranscript'),
+    list_offline_media: timeline('listOfflineMedia'),
+    cut_words: timeline('cutWords'),
+    copy_effects: timeline('copyEffects'),
+    fade_audio: timeline('fadeAudio'),
+    add_transcript_captions: timeline('addTranscriptCaptions'),
+    transcribe_clip: timeline('transcribeClip'),
+    create_subclip: timeline('createSubclip'),
+    attach_proxy: timeline('attachProxy'),
+    relink_media: timeline('relinkMedia'),
     export_sequence: timeline('exportSequence'),
     export_timeline: timeline('exportTimeline'),
     trim_clip: write('trim_clip'),

@@ -6,6 +6,7 @@ The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridg
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.26](candidate-0.4.26.md) | Unpublished: pauses, sync, speech, effect copying, fades, source media and export checks |
 | [0.4.25](candidate-0.4.25.md) | Unpublished: direct edits of original sequences, status-only panel, no chat or update check |
 | [0.4.24](candidate-0.4.24.md) | Unpublished: animated subtitles and clip animation |
 | [0.4.23](candidate-0.4.23.md) | Unpublished: named editing tools |

@@ -163,7 +163,7 @@ test("stdio MCP handshake, discovery and tool contracts work end to end; annotat
   await client.connect(transport);
   const { tools } = await client.listTools();
   const { COMMAND_LIST } = require("../build/lib/command-catalog.cjs");
-  assert.deepEqual(tools.map((tool) => tool.name).sort(), [...COMMAND_LIST.map((spec) => `premiere_${spec.command}`),'premiere_api_search','premiere_api_describe','premiere_api_coverage'].sort());
+  assert.deepEqual(tools.map((tool) => tool.name).sort(), [...COMMAND_LIST.map((spec) => `premiere_${spec.command}`),'premiere_api_search','premiere_api_describe','premiere_api_coverage','premiere_find_silence','premiere_find_audio_offset','premiere_check_export'].sort());
   assert.ok(tools.filter((tool) => tool.name.startsWith("premiere_get_")).every((tool) => tool.annotations.readOnlyHint && !tool.annotations.destructiveHint));
   assert.equal(tools.find((tool) => tool.name === "premiere_trim_clip").annotations.readOnlyHint, false);
   const result = await client.callTool({ name: "premiere_get_project", arguments: {} });
@@ -451,7 +451,7 @@ test('read-only client configuration hides every mutation tool at MCP discovery'
   await client.connect(new StdioClientTransport({ command: process.execPath, args: [resolve(__dirname, '../mcp/server.mjs')],
     env: { ...process.env, PREMIERE_MCP_BRIDGE_DIR: directory, PREMIERE_MCP_READ_ONLY: '1' } }));
   const { tools } = await client.listTools();
-  assert.equal(tools.length, require('../build/lib/command-catalog.cjs').COMMAND_LIST.filter(t=>t.readOnly).length+3);
+  assert.equal(tools.length, require('../build/lib/command-catalog.cjs').COMMAND_LIST.filter(t=>t.readOnly).length+6);
   assert.ok(tools.every((tool) => tool.annotations.readOnlyHint));
   await assert.rejects(client.callTool({ name: 'premiere_create_sequence', arguments: {} }));
 });

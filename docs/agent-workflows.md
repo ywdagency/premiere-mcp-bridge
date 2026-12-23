@@ -12,7 +12,7 @@ Complete relevant pages. premiere_get_sequence_clips reads only the active seque
 
 ## Named editing tools
 
-Use the [named editing tools](editing-tools.md) before the `premiere_api_*` adapter. Edit the sequence the human named directly, without a copy or backup unless they ask for one. Read locators (`get_sequence_clips`, `list_clip_effects`, `list_markers`), edit, then read again: locators and indices are observations that expire after each write. After `OPERATION_OUTCOME_UNKNOWN` from `split_clips` or `cut_ranges`, inspect the sequence and undo in Premiere instead of repeating the call.
+Use the [named editing tools](editing-tools.md) before the `premiere_api_*` adapter. Edit the sequence the human named directly, without a copy or backup unless they ask for one. Read locators (`get_sequence_clips`, `list_clip_effects`, `list_markers`), edit, then read again: locators and indices are observations that expire after each write. After `OPERATION_OUTCOME_UNKNOWN` from a cutting, caption or effect tool, inspect the sequence and undo in Premiere instead of repeating the call.
 
 ## Organize Project-panel bins
 

@@ -25,6 +25,11 @@ export async function authorizePath(check, request) {
     !['read', 'write', 'directory'].includes(check.mode)
   )
     throw new BridgeError('INVALID_FILE_CHECK', 'Invalid granted file path.');
+  return resolveInsideRoot(check);
+}
+
+/** Resolve one validated relative path without following links or leaving the root. */
+async function resolveInsideRoot(check) {
   const root = resolve(check.root);
   const rootStat = await lstat(root);
   if (rootStat.isSymbolicLink() || !rootStat.isDirectory())
@@ -59,4 +64,16 @@ export async function authorizePath(check, request) {
       throw new BridgeError('INVALID_FILE_TYPE', 'Granted entry has the wrong file/folder type.');
   }
   return { nativePath: current };
+}
+
+/** Same checks for files the Node server itself reads. Accepts the root reported by the plugin only. */
+export async function resolveProjectFile(root, relativePath) {
+  if (typeof root !== 'string' || root.length > 4096 || !isAbsolute(root) || !validGrantedRelativePath(relativePath, 'read'))
+    throw new BridgeError('INVALID_FILE_CHECK', 'Use a relative path inside the project folder.');
+  try {
+    return await resolveInsideRoot({ root, relative: relativePath, mode: 'read' });
+  } catch (error) {
+    if (error.code === 'ENOENT') throw new BridgeError('FILE_NOT_FOUND', 'No such file in the project folder.');
+    throw error;
+  }
 }

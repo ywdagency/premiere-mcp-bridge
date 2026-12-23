@@ -34,7 +34,7 @@ test('release identity and public entry documents match the built candidate', as
   for (const path of ['README.md', 'docs/release/README.md', `docs/release/candidate-${pkg.version}.md`])
     assert.ok((await fs.readFile(join(root, path), 'utf8')).includes(pkg.version), `${path} must identify this candidate`);
   const readme = await fs.readFile(join(root, 'README.md'), 'utf8');
-  assert.ok(readme.includes(`**${COMMAND_LIST.length + 3} MCP tools**`));
+  assert.ok(readme.includes(`**${COMMAND_LIST.length + 6} MCP tools**`));
 });
 
 test('release stage copies only allowlisted plugin inputs, records matching hashes and refuses overwrite', async (t) => {
