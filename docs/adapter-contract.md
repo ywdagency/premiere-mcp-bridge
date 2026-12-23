@@ -1,9 +1,9 @@
 # Standalone Adobe bridge adapter contract
 
-Status: version 1, `adobe-local-mcp-adapter`. Premiere implements this boundary;
-After Effects adoption and cross-host verification must be reported separately.
-The two products remain independent MCP servers. No combined server is installed,
-no connection settings change, and neither adapter launches the other application.
+Status: version 1, `adobe-local-mcp-adapter`. Premiere implements this boundary, and
+the optional [combined server](after-effects.md) forwards to it and to an After
+Effects bridge that implements it too. The two products remain independent MCP
+servers. Neither adapter launches the other application.
 
 ## Node entrypoint
 
@@ -48,9 +48,8 @@ await server.close();
 
 ## Composition and routing
 
-A future combined server can connect a separate MCP client to each adapter's
-server with linked transports, or connect to the existing standalone processes
-over stdio. It discovers and forwards standard tools, resources and resource
+The combined server connects a separate MCP client to each adapter's
+server with linked transports. It discovers and forwards standard tools, resources and resource
 templates. No second public command schema or host-neutral API dispatcher is
 needed. The current SDK version is an implementation detail; MCP negotiation
 still applies. A contract-major mismatch must be rejected explicitly rather than
@@ -63,6 +62,8 @@ Prefix matching alone is not authorization: route only tools actually advertised
 by that adapter. Unknown names/URIs fail closed, without fallback to another host.
 Forward the original argument object, cancellation signal, content,
 `structuredContent`, `isError`, annotations, schemas and reference provenance.
+The listing may shorten an oversized input schema and point to the adapter's own
+reference tool; the adapter still validates the full contract.
 Preserve each server's instructions in the aggregate instructions with the host
 identity attached; do not discard host-specific operating constraints.
 
@@ -91,7 +92,7 @@ Recovery uses the original adapter's receipt semantics. Multi-host operations ar
 not atomic and require explicit separate outcomes. A job's queue acceptance is
 not proof that native rendering finished; closing MCP does not cancel native jobs.
 
-Host errors remain in their original MCP tool result. A future aggregator may
+Host errors remain in their original MCP tool result. An aggregator may
 attach adapter identity outside that payload but must not turn uncertainty or
 `isError` into success. Handles and user strings remain untrusted data.
 
@@ -108,5 +109,5 @@ the native application, tool/resource namespace ownership, the read-only view,
 native argument/result/error forwarding, independent server connections and
 cancellation forwarding. Fixture tests do not establish live host support.
 Premiere's adapter tests exercise two MCP client/server pairs and injected host
-transports, without starting or modifying Premiere. Joint AE/Premiere composition
-verification remains pending until both adapters implement this contract.
+transports, without starting or modifying Premiere. The combined server is tested
+with a stand-in After Effects adapter; see [its live evidence](after-effects.md#verification).

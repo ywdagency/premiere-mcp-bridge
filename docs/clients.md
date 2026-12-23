@@ -21,6 +21,8 @@ Run `npm ci` from the clone. Codex setup includes the build; for the other clien
 
 Load the UXP plugin separately in Premiere, open its panel once, then restart/reconnect the client's MCP server. The client starts Node itself; a separate manually running `npm run mcp:start` process is unnecessary. The bridge does not provide a remote URL, OAuth flow or API key. The common launch contract is the generated absolute Node executable plus the absolute `mcp/server.mjs` argument.
 
+To add After Effects tools from a separate bridge, pass `--after-effects` with its absolute folder; see the [combined server](after-effects.md).
+
 ## Compatibility statement
 
 | Client | Configuration supplied | Evidence and limit |

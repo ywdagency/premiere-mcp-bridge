@@ -11,6 +11,7 @@
 | CLI installation and executing-version diagnosis | [Installation](docs/installation.md) |
 | Experimental Windows installation and testing | [Windows guide](docs/windows.md) |
 | Codex, Claude, Cursor, VS Code | [Client setup](docs/clients.md) |
+| Premiere and After Effects in one server | [Combined server](docs/after-effects.md) |
 | Full native API catalog and typed control | [Native API guide](docs/native-api.md) |
 | Durable render submissions and alpha/replace limits | [Render batches](docs/render-batches.md) |
 | Official user-guide search through existing tools | [Manual reference](docs/manual-reference.md) |

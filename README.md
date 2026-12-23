@@ -104,6 +104,10 @@ File access follows the open project: the root is the folder holding the saved `
 
 For an inspection-only client configuration, run `npm run setup -- --read-only`. This omits write tools from that Node server even while the plugin runs. Other clients can use the same flag with their generator. See [client permissions](docs/clients.md).
 
+## Premiere and After Effects together
+
+An optional [combined server](docs/after-effects.md) gives an agent the Premiere tools and those of a separate After Effects bridge through one connection. That bridge is not included here.
+
 ## Agent skill
 
 [skills/premiere-editing](skills/premiere-editing/SKILL.md) tells an agent which tool fits which editing request, with checked example calls. Copy or link the folder into your agent's skills directory (`~/.claude/skills` for Claude Code, `~/.codex/skills` for Codex). Installation does not do this for you. Put personal rules in `references/local-rules.md` inside your copy; the skill reads that file first.

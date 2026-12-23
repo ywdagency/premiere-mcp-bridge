@@ -30,6 +30,8 @@ Doctor proves connection/version only. Keep native release tests separate and
 use disposable fixtures; never use the user's working timeline as an install test.
 This onboarding is Premiere-only. Do not configure another Adobe application or
 combine bridge servers as part of installation.
+On a separate request, mcp/adobe-server.mjs offers Premiere and a separate After Effects
+bridge through one connection; read docs/after-effects.md. Keep the hosts independent.
 
 Windows experimental preview: read docs/windows.md. v0.4.2 onboarding accepts native
 Windows Node and documented UPIA /install; immutable v0.3.11 remains a macOS-only

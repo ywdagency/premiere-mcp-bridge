@@ -21,7 +21,6 @@
   },
   "devDependencies": {
     "@adobe/premierepro": "26.5.0",
-    "@modelcontextprotocol/client": "2.4.0",
     "esbuild": "0.25.5",
     "typescript": "5.8.3",
     "yazl": "3.3.1"
@@ -30,6 +29,7 @@
     "node": ">=22"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
     "@modelcontextprotocol/server": "2.4.0",
     "parse5": "8.1.1",
     "yauzl": "3.4.0",
@@ -37,7 +37,8 @@
   },
   "license": "MIT",
   "bin": {
-    "premiere-mcp-bridge": "mcp/server.mjs"
+    "premiere-mcp-bridge": "mcp/server.mjs",
+    "adobe-mcp-bridge": "mcp/adobe-server.mjs"
   },
   "files": [
     "src/",
