@@ -85,6 +85,15 @@ export function bestLag(levelsA, levelsB, minimumOverlap = 200) {
   return { lag: best - (b.length - 1), correlation: match[best], distinctness: second > 0 ? score[best] / second : Infinity };
 }
 
+/**
+ * Whether two recordings hold the same sound. Different speech often has a similar rhythm by chance,
+ * so the waveform must agree too, or the levels must match far better than chance allows.
+ */
+export function isSameSound({ correlation, distinctness }, waveform) {
+  if (correlation < 0.4 || distinctness < 1.3) return false;
+  return (waveform !== null && waveform >= 0.3) || (correlation >= 0.75 && distinctness >= 1.6);
+}
+
 /** Offset k where a[i] matches b[i + k]; b must be longer than a. Polarity may be inverted. */
 export function bestShift(a, b) {
   let ea = 0, eb = 0;

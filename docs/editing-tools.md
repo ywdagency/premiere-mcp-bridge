@@ -24,7 +24,7 @@ Premiere UXP has no razor. `split_clips` copies a crossing clip past the end of 
 
 `find_silence` measures loudness on one audio track of the active sequence and returns frame-aligned pauses for `cut_ranges`. It also returns the quiet and loud levels of the track: put `thresholdDb` between them when the default of -40 dBFS finds too much or too little. `cut_ranges` takes 10 ranges at a time. With `closeGaps`, send the last ranges first, so that earlier times stay valid. Other tracks are not considered: music under a pause is cut with it.
 
-`find_audio_offset` compares two audio clips of the active sequence and returns `newStartTicks` for the second one. Use it only when `reliable` is true, and move the linked video by the same amount, because `move_clip` moves one clip. It measures one offset, so clock drift over a long recording is not corrected.
+`find_audio_offset` compares two audio clips of the active sequence and returns `newStartTicks` for the second one. Use it only when `reliable` is true, and move the linked video by the same amount, because `move_clip` moves one clip. `reliable` needs matching waveforms, or loudness patterns that match much better than different speech does. It measures one offset, so clock drift over a long recording is not corrected.
 
 Both read source files, so the media must be in the project folder and each clip must be 1x forward. Nested sequences, multicam and merged clips are not measured. Clips that could not be measured are listed with a reason. Source times are assumed to count from the start of the media file; check this on subclips before cutting them.
 
@@ -40,7 +40,7 @@ These tools and `check_export` need FFmpeg. The server looks in `PREMIERE_MCP_FF
 
 ## Source media
 
-`create_subclip` (Premiere 26.3) takes source ticks. `list_offline_media` lists missing items and same-named files found in the project folder; pass one of them to `relink_media`. A name match is not proof that it is the same recording. `attach_proxy` and `relink_media` cannot be undone in Premiere and change every use of the item.
+`create_subclip` (Premiere 26.3) takes source ticks. `list_offline_media` lists missing items and same-named files found in the project folder; pass one of them to `relink_media`. A missing After Effects composition is marked `linkedComposition` and gets no candidates: its project file is not media. A name match is not proof that it is the same recording. `attach_proxy` and `relink_media` cannot be undone in Premiere and change every use of the item.
 
 ## Checking an export
 

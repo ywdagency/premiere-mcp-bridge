@@ -1,10 +1,10 @@
 // Tools that measure project files in the Node server. They read; edits stay with the plugin commands.
 import { readdir, stat } from 'node:fs/promises';
-import { relative, sep } from 'node:path';
+import { extname, relative, sep } from 'node:path';
 import * as z from 'zod/v4';
 import protocol from '../build/lib/bridge-protocol.cjs';
 import { resolveProjectFile } from './file-authorization.mjs';
-import { bestLag, bestShift, percentile, quietRuns } from './audio-analysis.mjs';
+import { bestLag, bestShift, isSameSound, percentile, quietRuns } from './audio-analysis.mjs';
 import { SAMPLE_RATE, WINDOWS_PER_SECOND, probeFile, readLevels, readLoudness, readSamples } from './media-probe.mjs';
 const { BridgeError } = protocol;
 
@@ -174,15 +174,15 @@ export async function findAudioOffset(bridge, args, signal) {
     }
   }
   const exact = reference.start + BigInt(Math.round(lag * 1e6)) * (TICKS / 1000000n);
-  const { frame } = clip, half = frame / 2n;
+  const { frame } = clip, half = frame / 2n, reliable = isSameSound(found, waveform);
   const aligned = exact < 0n ? null : (exact + half) / frame * frame;
   return { readOnly: true, projectId: args.projectId, sequenceId: args.sequenceId,
     currentStartTicks: String(clip.start), newStartTicks: aligned === null ? null : String(aligned),
     moveSeconds: round(seconds(exact - clip.start), 4), precisionMs,
     correlation: round(found.correlation, 2), waveformCorrelation: waveform,
     distinctness: Number.isFinite(found.distinctness) ? round(found.distinctness, 2) : null,
-    reliable: found.correlation >= 0.4 && found.distinctness >= 1.3,
-    note: aligned === null
+    reliable,
+    note: !reliable ? 'The clips do not clearly hold the same sound. Do not move the clip by this result.' : aligned === null
       ? 'In sync this clip would start before the sequence. Move the reference clip later first, then measure again.'
       : 'Move the clip to newStartTicks with move_clip, and its linked video by the same amount. Positions are rounded to a frame.' };
 }
@@ -234,6 +234,9 @@ export async function checkExport(bridge, args, signal) {
   return { ...result, problems, note: 'The picture itself is not inspected. A sequence comparison assumes the whole sequence was exported.' };
 }
 
+// A missing Dynamic Link composition points to its project file, which is not media to relink to.
+const PROJECT_FILES = new Set(['.aep', '.aepx', '.prproj']);
+
 /** Same-named files inside the project folder for offline items; bounded, never following links. */
 export async function addCandidates(bridge, result, signal) {
   if (!result.items?.length) return result;
@@ -241,11 +244,13 @@ export async function addCandidates(bridge, result, signal) {
   try { root = await projectFolder(bridge, signal); }
   catch { return { ...result, searched: false, items: result.items.map((item) => ({ ...item, candidates: [] })) }; }
   const wanted = new Map();
+  const linked = (item) => PROJECT_FILES.has(extname(String(item.fileName)).toLowerCase());
   for (const item of result.items) {
+    if (linked(item)) continue;
     const key = String(item.fileName).normalize('NFC').toLowerCase();
     if (!wanted.has(key)) wanted.set(key, []);
   }
-  const queue = [['', 0]];
+  const queue = wanted.size ? [['', 0]] : [];
   let seen = 0, complete = true;
   while (queue.length) {
     const [folder, depth] = queue.shift();
@@ -265,7 +270,8 @@ export async function addCandidates(bridge, result, signal) {
     }
   }
   return { ...result, searched: true, searchComplete: complete, items: result.items.map((item) =>
-    ({ ...item, candidates: wanted.get(String(item.fileName).normalize('NFC').toLowerCase()) })) };
+    (linked(item) ? { ...item, linkedComposition: true, candidates: [] }
+      : { ...item, candidates: wanted.get(String(item.fileName).normalize('NFC').toLowerCase()) })) };
 }
 
 const id = z.string().min(1).max(128);

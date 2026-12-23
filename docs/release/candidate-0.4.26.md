@@ -12,4 +12,8 @@ This unpublished build adds 13 [named editing tools](../editing-tools.md).
 
 ## Verification
 
-Automated tests, type check and build pass. The FFmpeg tools were tested on generated audio and video files. The Premiere side was tested against an in-memory host only: none of the new commands has been run in Premiere. Unverified host behavior: word timing in Premiere transcripts, the volume parameter and its scale, keyframe time base, copied parameter values, subclip source times, proxy and relink results.
+Automated tests, type check and build pass. The FFmpeg tools were tested on generated audio and video files. On 2026-12-22 the installed build was read-tested in Premiere 27.0.1 on macOS with a project of 99 items: connection and version, sequence and track reads, `list_offline_media`, `find_silence`, `find_audio_offset` and `check_export`. `get_sequence_transcript` ran, but the sources had no transcript, so it returned no words.
+
+That test found two faults, corrected in the Node server; the plugin is unchanged. `find_audio_offset` called two different sentences the same sound: on 1656 pairs of different speech fragments the old rule accepted 176, the new one none, while 635 of 639 matching pairs with simulated second microphones are still found. Real two-recorder material has not been tested. `list_offline_media` offered an After Effects project file as replacement media.
+
+None of the new editing commands has been run in Premiere; they were tested against an in-memory host only. Unverified host behavior: word timing in Premiere transcripts, the volume parameter and its scale, keyframe time base, copied parameter values, subclip source times, proxy and relink results.

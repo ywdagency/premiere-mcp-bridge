@@ -102,10 +102,21 @@ test('find_audio_offset places a second recording in sync and flags unrelated so
   assert.equal(result.precisionMs, 1);
   assert.equal(result.newStartTicks, String(5n * SECOND + 44n * SECOND / 10n));
   assert.ok(Math.abs(result.moveSeconds + 30.6) < 0.002);
-  assert.equal((await findAudioOffset(f.bridge, { ...args, clipIndex: 1 })).reliable, false);
+  const unrelated = await findAudioOffset(f.bridge, { ...args, clipIndex: 1 });
+  assert.equal(unrelated.reliable, false);
+  assert.match(unrelated.note, /Do not move/);
   const reversed = await findAudioOffset(f.bridge, { ...ids, referenceTrackIndex: 1, referenceClipIndex: 0, trackIndex: 0, clipIndex: 0 });
   assert.equal(reversed.newStartTicks, String(40n * SECOND - 44n * SECOND / 10n));
   await assert.rejects(findAudioOffset(f.bridge, { ...ids, referenceTrackIndex: 1, referenceClipIndex: 0, trackIndex: 1, clipIndex: 0 }), { code: 'INVALID_REQUEST' });
+});
+
+test('a similar rhythm alone does not count as the same sound', async () => {
+  const { isSameSound } = await import('../mcp/audio-analysis.mjs');
+  const same = (correlation, distinctness, waveform) => isSameSound({ correlation, distinctness }, waveform);
+  // Measured on real speech: different sentences.
+  for (const values of [[0.55, 1.45, 0.05], [0.66, 2.05, 0.05], [0.68, 1.83, 0.03], [0.8, 1.25, 0.05]]) assert.equal(same(...values), false);
+  // The same sentence through another microphone, clear or with a waveform that does not line up.
+  for (const values of [[0.55, 1.47, 0.42], [0.84, 2.95, 0.41], [0.84, 2.95, 0.1], [0.84, 2.95, null]]) assert.equal(same(...values), true);
 });
 
 test('check_export reads the file, compares it to the sequence and stays inside the project folder', needsTool, async (t) => {
@@ -151,6 +162,9 @@ test('missing media gets same-named candidates from the project folder without f
   const found = await addCandidates(f.bridge, { items: [{ itemId: 'a', fileName: 'take.mov' }, { itemId: 'b', fileName: 'other.mov' }] });
   assert.deepEqual(found.items.map((i) => i.candidates), [['footage/day 2/Take.MOV'], []]);
   assert.equal(found.searchComplete, true);
+  await writeFile(join(f.root, 'titles.aep'), 'x');
+  const linked = await addCandidates(f.bridge, { items: [{ itemId: 'c', fileName: 'titles.aep' }] });
+  assert.deepEqual(linked.items, [{ itemId: 'c', fileName: 'titles.aep', linkedComposition: true, candidates: [] }]);
   const closed = await setup(t, [], { get_file_access: () => ({ granted: false, source: 'active-project' }) });
   assert.deepEqual((await addCandidates(closed.bridge, { items: [{ itemId: 'a', fileName: 'take.mov' }] })).searched, false);
 });
