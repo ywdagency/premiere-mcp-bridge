@@ -168,6 +168,10 @@ export function validateArgs(command: unknown, value: unknown): BridgeArgs {
       validateBinActions(entry);
       valid = true;
     }
+    if (field.type === 'clips' || field.type === 'ranges') {
+      validateRows(field.type, entry, field.min ?? 0, field.max ?? 50);
+      valid = true;
+    }
     if (field.type === 'renderItems') {
       if (!Array.isArray(entry) || entry.length < 1 || entry.length > 10)
         throw new BridgeError('INVALID_REQUEST', 'Provide 1–10 render items.');
@@ -233,6 +237,30 @@ export function validateArgs(command: unknown, value: unknown): BridgeArgs {
   if (command === 'project_open' && args.createNew && args.openOptions !== undefined)
     throw new BridgeError('INVALID_API_ARGUMENT', 'openOptions applies to opening, not creating a project.');
   return args as BridgeArgs;
+}
+
+// Clip locators and time ranges; checked by Node before IPC and again in UXP.
+export function validateRows(type: 'clips' | 'ranges', value: unknown, min: number, max: number): void {
+  if (!Array.isArray(value) || value.length < min || value.length > max)
+    throw new BridgeError('INVALID_REQUEST', `Provide ${min}–${max} ${type}.`);
+  const ticks = (v: unknown) => typeof v === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(v);
+  const index = (v: unknown, top: number) => Number.isSafeInteger(v) && (v as number) >= 0 && (v as number) <= top;
+  const seen = new Set<string>();
+  for (const raw of value) {
+    const row = object(raw);
+    onlyKeys(row, type === 'ranges' ? ['startTicks', 'endTicks']
+      : ['trackType', 'trackIndex', 'clipIndex', 'expectedProjectItemId', 'expectedStartTicks', 'expectedEndTicks']);
+    const valid = type === 'ranges' ? ticks(row.startTicks) && ticks(row.endTicks)
+      : (row.trackType === 'video' || row.trackType === 'audio') && index(row.trackIndex, 127) && index(row.clipIndex, 99999) &&
+        typeof row.expectedProjectItemId === 'string' && row.expectedProjectItemId.length > 0 && row.expectedProjectItemId.length <= 128 &&
+        ticks(row.expectedStartTicks) && ticks(row.expectedEndTicks);
+    if (!valid) throw new BridgeError('INVALID_REQUEST', `Invalid ${type} entry.`);
+    if (type === 'clips') {
+      const key = `${row.trackType}:${row.trackIndex}:${row.clipIndex}`;
+      if (seen.has(key)) throw new BridgeError('INVALID_REQUEST', 'List each clip once.');
+      seen.add(key);
+    }
+  }
 }
 
 export type BinAction =

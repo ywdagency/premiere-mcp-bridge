@@ -72,6 +72,13 @@ async function inventory(host: OrganizationHost, project: any, check: () => void
 function view(item: Item): Record<string, unknown> {
   return { id: item.id, name: item.name, parentBinId: item.parentBinId, kind: item.folder ? 'bin' : 'item' };
 }
+/** Exact non-bin project item by stable ID, for placing or reading it. */
+export async function findProjectItem(host: OrganizationHost, project: any, id: string): Promise<any> {
+  const item = (await inventory(host, project, () => {})).items.get(id);
+  if (!item || item.folder)
+    throw new BridgeError('ITEM_NOT_FOUND', 'No media or sequence item has this ID. Read get_project_items again.');
+  return item.native;
+}
 export async function getProjectItems(
   host: OrganizationHost, project: any, args: BridgeArgs, check: () => void,
 ): Promise<Record<string, unknown>> {

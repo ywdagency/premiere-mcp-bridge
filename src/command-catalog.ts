@@ -1,7 +1,8 @@
+import { TIMELINE_COMMANDS } from './timeline-catalog';
 // Serializable command contracts: shared by MCP discovery and UXP validation.
 // Handlers are statically registered; never accept source code or undocumented member names.
 export interface Field {
-  type: 'string' | 'integer' | 'boolean' | 'strings' | 'names' | 'json' | 'ids' | 'binActions' | 'renderItems';
+  type: 'string' | 'integer' | 'boolean' | 'strings' | 'names' | 'json' | 'ids' | 'binActions' | 'renderItems' | 'clips' | 'ranges';
   required?: boolean;
   min?: number;
   max?: number;
@@ -364,6 +365,7 @@ export const COMMANDS = {
     description:
       'Trim one 1x forward clip inward, preserving its retained source content, on a working or explicitly authorized sequence. No extension, ripple, automatic linked-item changes or unauthorized source sequence edits. Exact ticks and all observed preconditions required.',
   },
+  ...TIMELINE_COMMANDS,
 } satisfies Record<string, CommandSpec>;
 export type BridgeCommand = keyof typeof COMMANDS;
 export const COMMAND_LIST = Object.entries(COMMANDS).map(([command, spec]) => ({

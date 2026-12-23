@@ -4,6 +4,7 @@ import { InspectionHost, inspectPremiere } from './premiere-inspection';
 import { PremiereApi } from './api-runtime';
 import { PremiereControl } from './premiere-control';
 import { ImportDiagnostics } from './import-diagnostics';
+import { TimelineCommands } from './timeline-commands';
 type Handler = (request: ReadRequest) => Promise<Record<string, unknown>>;
 export function createDispatcher(
   host: InspectionHost,
@@ -59,6 +60,29 @@ export function createDispatcher(
         ...result,
         ...(request.args.operationId ? { operationId: request.args.operationId } : {}),
       };
+    };
+  const timelineCommands = api && control ? new TimelineCommands(api.host, control, api) : undefined;
+  const timeline =
+    (method: keyof TimelineCommands): Handler =>
+    async (request) => {
+      if (!timelineCommands)
+        throw new BridgeError('API_ADAPTER_UNAVAILABLE', 'This plugin instance has no editing adapter.');
+      const spec = COMMAND_LIST.find((entry) => entry.command === request.command)!;
+      if (!spec.readOnly) api!.ensureNoProjectOperation();
+      let result: Record<string, unknown>;
+      try {
+        result = await (timelineCommands[method] as Function).call(timelineCommands, request.args, request.expiresAt);
+      } catch (error) {
+        if (error instanceof BridgeError) throw error;
+        throw new BridgeError(
+          spec.readOnly ? 'HOST_API_ERROR' : 'OPERATION_OUTCOME_UNKNOWN',
+          'Premiere did not return a confirmed result. Inspect Premiere before another write.',
+        );
+      }
+      // Export jobs keep their own handles; edits expire observations of the sequence.
+      if (!spec.readOnly && !request.command.startsWith('export_')) api!.afterLegacyWrite(request.args);
+      return { readOnly: spec.readOnly, ...result,
+        ...(request.args.operationId ? { operationId: request.args.operationId } : {}) };
     };
   // Adding a catalog entry without a handler is a TypeScript error.
   const handlers: Record<BridgeCommand, Handler> = {
@@ -152,6 +176,37 @@ export function createDispatcher(
     open_sequence: write('open_sequence'),
     import_media: write('import_media'),
     move_clip: write('move_clip'),
+    list_tracks: timeline('listTracks'),
+    get_sequence_settings: timeline('getSequenceSettings'),
+    list_markers: timeline('listMarkers'),
+    list_clip_effects: timeline('listClipEffects'),
+    list_available_effects: timeline('listAvailableEffects'),
+    get_selection: timeline('getSelection'),
+    get_item_info: timeline('getItemInfo'),
+    get_clip_transcript: timeline('getClipTranscript'),
+    set_playhead: timeline('setPlayhead'),
+    set_selection: timeline('setSelection'),
+    add_clip: timeline('addClip'),
+    remove_clips: timeline('removeClips'),
+    split_clips: timeline('splitClips'),
+    cut_ranges: timeline('cutRanges'),
+    set_clip_state: timeline('setClipState'),
+    add_effect: timeline('addEffect'),
+    remove_effect: timeline('removeEffect'),
+    set_effect_param: timeline('setEffectParam'),
+    remove_keyframes: timeline('removeKeyframes'),
+    add_transition: timeline('addTransition'),
+    remove_transition: timeline('removeTransition'),
+    add_marker: timeline('addMarker'),
+    update_marker: timeline('updateMarker'),
+    remove_marker: timeline('removeMarker'),
+    set_track: timeline('setTrack'),
+    set_sequence_range: timeline('setSequenceRange'),
+    set_sequence_settings: timeline('setSequenceSettings'),
+    insert_mogrt: timeline('insertMogrt'),
+    export_frame: timeline('exportFrame'),
+    export_sequence: timeline('exportSequence'),
+    export_timeline: timeline('exportTimeline'),
     trim_clip: write('trim_clip'),
   };
   return async (request) => {

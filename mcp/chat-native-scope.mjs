@@ -7,6 +7,11 @@ const backupRecord = /^premiere-chat-backup-[a-f\d-]{36}\.json$/;
 const backupContentCommands = new Set([
   'delete_working_sequence', 'move_clip', 'trim_clip', 'authorize_sequence',
   'api_apply_actions', 'api_mutate', 'api_start_job',
+  'add_clip', 'remove_clips', 'split_clips', 'cut_ranges',
+  'set_clip_state', 'add_effect', 'remove_effect', 'set_effect_param',
+  'remove_keyframes', 'add_transition', 'remove_transition', 'add_marker',
+  'update_marker', 'remove_marker', 'set_track', 'set_sequence_range',
+  'set_sequence_settings', 'insert_mogrt',
 ]);
 
 export function scopeError(code, message) {

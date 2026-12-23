@@ -6,6 +6,7 @@ The current preview is [v0.4.18](https://github.com/ywdagency/premiere-mcp-bridg
 
 | Report | Verified scope |
 | --- | --- |
+| [0.4.23](candidate-0.4.23.md) | Unpublished: named editing tools |
 | [0.4.22](candidate-0.4.22.md) | Unpublished: file access follows the open project folder |
 | [0.4.21](candidate-0.4.21.md) | Unpublished backup reference verification follow-up |
 | [0.4.20](candidate-0.4.20.md) | Unpublished local build for chat backup reuse, cleanup and operation journal isolation |

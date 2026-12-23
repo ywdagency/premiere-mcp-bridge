@@ -82,7 +82,7 @@ export class PremiereApi {
   private readonly renderBatches = new RenderBatches(this.epoch);
   private renderListener?: { manager: any; event: string; callback: (event: unknown) => void };
   constructor(
-    private readonly host: ApiHost,
+    readonly host: ApiHost,
     private readonly control: PremiereControl,
   ) {}
   setRenderStorage(folder: UxpFolder): void { this.renderBatches.attach(folder); }
