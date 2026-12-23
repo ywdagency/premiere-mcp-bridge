@@ -1,6 +1,6 @@
 // Handlers for the named editing commands. Only fixed, documented Premiere members.
 // Writes keep the bridge rules: owned sequences, exact preconditions, locked transactions.
-import { BridgeArgs, BridgeError } from './bridge-protocol';
+import { AnimationRow, BridgeArgs, BridgeError, CaptionRow } from './bridge-protocol';
 import type { PremiereApi, ApiHost } from './api-runtime';
 import type { PremiereControl } from './premiere-control';
 import { findProjectItem } from './project-organization';
@@ -15,6 +15,16 @@ interface Range { start: bigint; end: bigint }
 const MAX_TRACKS = 64;
 const MAX_CLIPS = 200; // splitting and cutting: many native calls inside one request deadline
 const MAX_READ_CLIPS = 1000;
+// Intrinsic video properties: stable match names and order; display names are localized.
+const INTRINSIC: Record<AnimationRow['property'], { component: string; index: number; name: string }> = {
+  position: { component: 'AE.ADBE Motion', index: 0, name: 'Position' },
+  scale: { component: 'AE.ADBE Motion', index: 1, name: 'Scale' },
+  rotation: { component: 'AE.ADBE Motion', index: 4, name: 'Rotation' },
+  anchor: { component: 'AE.ADBE Motion', index: 5, name: 'Anchor Point' },
+  opacity: { component: 'AE.ADBE Opacity', index: 0, name: 'Opacity' },
+};
+const EASING: Record<string, string> = { linear: 'LINEAR', ease: 'BEZIER', hold: 'HOLD' };
+const CAPTION_RESERVE_MS = 6000; // time kept to finish the current caption and verify
 const fail = (code: string, message: string): never => { throw new BridgeError(code, message); };
 const clipped = (value: unknown, max = 256): string => String(value ?? '').slice(0, max);
 
@@ -185,10 +195,15 @@ export class TimelineCommands {
     if (!clip) fail('CLIP_CHANGED', 'No clip exists at this locator.');
     return clip;
   }
-  private plain(value: any): unknown {
-    // Keyframes wrap their value once or twice ({value:{value}}).
+  /** Keyframes wrap their value once or twice ({value:{value}}). */
+  private unwrap(value: any): any {
     let v = value;
     for (let depth = 0; depth < 2 && v && typeof v === 'object' && 'value' in v; depth++) v = v.value;
+    return v;
+  }
+  private plain(value: any): unknown {
+    const v = this.unwrap(value);
+    if (v && typeof v.getText === 'function') return clipped(v.getText(), 512);
     if (typeof v === 'string') return clipped(v, 512);
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
     if (typeof v === 'boolean' || v === null || v === undefined) return v ?? null;
@@ -768,6 +783,172 @@ export class TimelineCommands {
     const inserted = await editor.insertMogrtFromPath(file, this.time(args.timeTicks), video, audio);
     if (!inserted?.length) fail('OPERATION_OUTCOME_UNKNOWN', 'Premiere did not return the inserted graphic. Inspect the sequence.');
     return this.result(project, sequence, { insertedItems: inserted.length });
+  }
+
+  // Graphic text and animation
+
+  /** Editable text fields of a graphic template; comments have no setText. */
+  private async textFields(clip: any): Promise<Array<{ param: any; name: string; text: any }>> {
+    const chain = await clip.getComponentChain(), fields = [];
+    const count = Math.min(await chain.getComponentCount(), 64);
+    for (let c = 0; c < count; c++) {
+      const component = await chain.getComponentAtIndex(c);
+      const params = Math.min(await component.getParamCount(), 200);
+      for (let p = 0; p < params; p++) {
+        const param = await component.getParam(p);
+        let text: any = null;
+        try { text = this.unwrap(await param.getStartValue()); } catch { continue; }
+        if (typeof text?.getText === 'function' && typeof text.setText === 'function')
+          fields.push({ param, name: clipped(param.displayName, 128), text });
+      }
+    }
+    return fields;
+  }
+  private async applyText(project: any, clip: any, args: BridgeArgs, content: string | undefined, expiresAt: number): Promise<{ field: string; text: string }> {
+    const fields = await this.textFields(clip);
+    const field = args.textParam === undefined ? fields[0] : fields.find((f) => f.name === args.textParam);
+    if (!field) fail('TEXT_NOT_FOUND', fields.length
+      ? `No such text field. Available: ${fields.map((f) => f.name).join(', ').slice(0, 300)}`
+      : 'This clip has no editable template text.');
+    const { param, text, name } = field!;
+    if (await param.isTimeVarying()) fail('PARAM_IS_KEYFRAMED', 'This template text has keyframes and is not changed.');
+    if (args.fontName !== undefined && !text.isFontNameEditable()) fail('FONT_LOCKED', 'The template does not allow changing the font.');
+    if (args.fontSize !== undefined && !text.isFontSizeEditable()) fail('FONT_LOCKED', 'The template does not allow changing the font size.');
+    const applied = [
+      content === undefined || text.setText(content),
+      args.fontName === undefined || text.setFontName(args.fontName),
+      args.fontSize === undefined || text.setFontSize(args.fontSize),
+    ];
+    if (applied.includes(false)) fail('HOST_WRITE_FAILED', 'Premiere rejected the text or font.');
+    this.transaction(project, expiresAt, 'MCP: graphic text', () => [param.createSetValueAction(param.createKeyframe(text), true)]);
+    const current = this.unwrap(await param.getStartValue());
+    const lines = (v: unknown) => String(v).replace(/\r\n?/g, '\n');
+    if (content !== undefined && lines(current.getText()) !== lines(content))
+      fail('OPERATION_OUTCOME_UNKNOWN', 'The new text was not confirmed on the clip. Inspect it.');
+    return { field: name, text: clipped(current.getText(), 512) };
+  }
+  async setGraphicText(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (['text', 'fontName', 'fontSize'].every((k) => args[k] === undefined)) fail('INVALID_REQUEST', 'Provide text, fontName or fontSize.');
+    const { project, sequence } = await this.owned(args, expiresAt);
+    const clip = await this.locate(sequence, args);
+    return this.result(project, sequence, await this.applyText(project, clip, args, args.text as string | undefined, expiresAt));
+  }
+
+  async addCaptions(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (!String(args.path).toLowerCase().endsWith('.mogrt')) fail('INVALID_API_ARGUMENT', 'Use a .mogrt file.');
+    const { project, sequence } = await this.owned(args, expiresAt);
+    const rows = args.captions as unknown as CaptionRow[];
+    const video = args.videoTrackIndex as number, audio = (args.audioTrackIndex as number | undefined) ?? -1;
+    const frame = await this.frame(sequence);
+    if (rows.some((r) => BigInt(r.startTicks) % frame !== 0n || BigInt(r.endTicks) % frame !== 0n))
+      fail('TIME_NOT_ON_FRAME', 'Caption times must be on sequence frames.');
+    await this.track(sequence, 'video', video);
+    if (audio >= 0) await this.track(sequence, 'audio', audio);
+    const before = await this.layout(sequence, MAX_READ_CLIPS);
+    const first = BigInt(rows[0].startTicks);
+    // A template arrives at its default length, so later clips on this track could be overwritten.
+    if (before.some((t) => ((t.kind === 'video' && t.index === video) || (t.kind === 'audio' && t.index === audio)) &&
+        t.clips.some((c) => c.end > first)))
+      fail('TRACK_NOT_EMPTY', 'The caption track must be empty from the first caption to its end.');
+    const original = await this.signature(sequence, MAX_READ_CLIPS);
+    const intact = async () => {
+      const now = new Set(await this.signature(sequence, MAX_READ_CLIPS));
+      if (original.some((row) => !now.has(row))) fail('CAPTION_VERIFICATION_FAILED', 'Inserting the template changed other clips.');
+    };
+    const file = await this.host.path(args.path as string, 'read');
+    const editor = await this.ppro.SequenceEditor.getEditor(sequence);
+    let started = false, added = 0, field = '';
+    return this.multiStep(async () => {
+      for (const row of rows) {
+        // Always attempt the first row; stop cleanly between rows when the request is about to expire.
+        if (added && Date.now() > expiresAt - CAPTION_RESERVE_MS) break;
+        this.gate(expiresAt);
+        started = true;
+        const inserted = await editor.insertMogrtFromPath(file, this.time(row.startTicks), video, audio);
+        if (!inserted?.length) fail('HOST_WRITE_FAILED', 'Premiere did not insert the template.');
+        const track = await this.track(sequence, 'video', video);
+        let clip: any = null;
+        for (const item of this.items(track)) if ((await item.getStartTime()).ticks === row.startTicks) clip = item;
+        if (!clip) fail('CAPTION_VERIFICATION_FAILED', 'The inserted template was not found at the caption time.');
+        if (!added) await intact();
+        if ((await clip.getEndTime()).ticks !== row.endTicks)
+          this.transaction(project, expiresAt, 'MCP: caption length', () => [clip.createSetEndAction(this.time(row.endTicks))]);
+        if ((await clip.getEndTime()).ticks !== row.endTicks)
+          fail('CAPTION_VERIFICATION_FAILED', 'The template could not be set to the caption length.');
+        field = (await this.applyText(project, clip, args, row.text, expiresAt)).field;
+        added++;
+      }
+      await intact();
+      return this.result(project, sequence, { added, total: rows.length, nextRow: added < rows.length ? added : null,
+        videoTrackIndex: video, textParam: field });
+    }, () => started);
+  }
+
+  private async intrinsic(clip: any, property: AnimationRow['property']): Promise<any> {
+    const spec = INTRINSIC[property], chain = await clip.getComponentChain();
+    const count = Math.min(await chain.getComponentCount(), 64);
+    for (let c = 0; c < count; c++) {
+      const component = await chain.getComponentAtIndex(c);
+      if (await component.getMatchName() !== spec.component) continue;
+      const params = await component.getParamCount();
+      let found: any = null;
+      for (let p = 0; p < params && !found; p++) {
+        const param = await component.getParam(p);
+        if (param.displayName === spec.name) found = param;
+      }
+      if (!found && spec.index < params) found = await component.getParam(spec.index);
+      if (!found) break;
+      const current = this.plain(await found.getStartValue());
+      if ((property === 'position' || property === 'anchor') !== Array.isArray(current) ||
+          (!Array.isArray(current) && typeof current !== 'number') || !(await found.areKeyframesSupported())) break;
+      return { param: found, current };
+    }
+    return fail('PARAM_NOT_FOUND', `This clip has no animatable ${property}.`);
+  }
+  async animateClip(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (args.trackType !== 'video') fail('UNSUPPORTED_MEDIA', 'Only video clips have motion and opacity.');
+    const { project, sequence } = await this.owned(args, expiresAt);
+    const clip = await this.locate(sequence, args);
+    const observed = await this.observe(clip, args.clipIndex as number);
+    const animations = args.animations as unknown as AnimationRow[];
+    const base = args.timeBase === 'clip' ? 0n : args.timeBase === 'sequence' ? observed.start : observed.sourceIn;
+    const targets: Array<{ row: AnimationRow; param: any; current: unknown; varying: boolean }> = [];
+    for (const row of animations) {
+      if (row.keyframes.some((k) => BigInt(k.offsetTicks) > observed.end - observed.start))
+        fail('INVALID_REQUEST', 'A keyframe lies after the end of the clip.');
+      const { param, current } = await this.intrinsic(clip, row.property);
+      const varying = !!(await param.isTimeVarying());
+      if (varying && args.replace !== true) fail('PARAM_IS_KEYFRAMED', `${row.property} already has keyframes. Pass replace=true to replace them.`);
+      targets.push({ row, param, current, varying });
+    }
+    const at = (offset: string) => this.time(base + BigInt(offset));
+    const mode = this.ppro.Constants.InterpolationMode[EASING[args.easing as string]];
+    const tracked = this.tracking(project);
+    return this.multiStep(async () => {
+      const replaced = targets.filter((t) => t.varying);
+      if (replaced.length) this.transaction(tracked.project, expiresAt, 'MCP: clear animation',
+        () => replaced.map((t) => t.param.createSetTimeVaryingAction(false)));
+      this.transaction(tracked.project, expiresAt, 'MCP: enable animation', () => targets.map((t) => t.param.createSetTimeVaryingAction(true)));
+      this.transaction(tracked.project, expiresAt, 'MCP: animate clip', () => targets.flatMap((t) => t.row.keyframes.map((k) => {
+        const keyframe = t.param.createKeyframe(this.nativeValue(k.value));
+        keyframe.position = at(k.offsetTicks);
+        return t.param.createAddKeyframeAction(keyframe);
+      })));
+      this.transaction(tracked.project, expiresAt, 'MCP: animation easing', () => targets.flatMap((t) => t.row.keyframes.map((k) =>
+        t.param.createSetInterpolationAtKeyframeAction(at(k.offsetTicks), mode, true))));
+      // Turning keyframes on may add one at the playhead, as the stopwatch does in the UI.
+      const wanted = (t: { row: AnimationRow }) => new Set(t.row.keyframes.map((k) => String(at(k.offsetTicks).ticks)));
+      const extra = targets.flatMap((t) => this.keyframeTicks(t.param).filter((ticks) => !wanted(t).has(ticks))
+        .map((ticks) => () => t.param.createRemoveKeyframeAction(this.time(ticks), true)));
+      if (extra.length) this.transaction(tracked.project, expiresAt, 'MCP: animation cleanup', () => extra.map((make) => make()));
+      const properties = targets.map((t) => {
+        const keyframeTicks = this.keyframeTicks(t.param), expected = wanted(t);
+        if (keyframeTicks.length !== expected.size || keyframeTicks.some((ticks) => !expected.has(ticks)))
+          fail('ANIMATION_VERIFICATION_FAILED', `The ${t.row.property} keyframes were not confirmed.`);
+        return { property: t.row.property, before: t.current, keyframeTicks };
+      });
+      return this.result(project, sequence, { easing: args.easing, timeBase: args.timeBase ?? 'source', properties });
+    }, tracked.started);
   }
 
   // Exports run as native jobs through the adapter, which checks every path.

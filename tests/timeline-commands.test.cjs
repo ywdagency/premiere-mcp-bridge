@@ -45,7 +45,9 @@ function fixture({ linked = false } = {}) {
         getKeyframeListAsTickTimes: () => p.keys.map((k) => tick(k.at)),
         createKeyframe: (value) => ({ value: { value } }),
         createSetValueAction: (k) => action(() => { p.value = k.value.value; }),
-        createSetTimeVaryingAction: (v) => action(() => { p.varying = v; if (!v) p.keys = []; }),
+        createSetTimeVaryingAction: (v) => action(() => { p.varying = v; p.keys = v && p.stopwatch ? [{ at: '7', value: p.value }] : []; }),
+        createSetInterpolationAtKeyframeAction: (t, mode) => action(() => { const k = p.keys.find((x) => x.at === t.ticks); assert.ok(k); k.mode = mode; }),
+        createRemoveKeyframeAction: (t) => action(() => { p.keys = p.keys.filter((x) => x.at !== t.ticks); }),
         createAddKeyframeAction: (k) => action(() => { p.keys.push({ at: k.position.ticks, value: k.value.value }); }),
       }; } };
   }
@@ -126,7 +128,8 @@ function fixture({ linked = false } = {}) {
   const locator = (track, index) => { const c = track.clips.slice().sort((x, y) => (x.start < y.start ? -1 : 1))[index];
     return { trackType: track.type, trackIndex: track.index, clipIndex: index, expectedProjectItemId: c.id,
       expectedStartTicks: String(c.start), expectedEndTicks: String(c.end) }; };
-  return { v, a, clip, layout, own, run, args, locator, sequence, project, control, api, transactions, markers, module, host, apiHost,
+  const addVideoTrack = () => { const t = makeTrack('video', video.length); video.push(t); return t; };
+  return { addVideoTrack, component, commands, v, a, clip, layout, own, run, args, locator, sequence, project, control, api, transactions, markers, module, host, apiHost,
     selected: () => selected };
 }
 
@@ -341,4 +344,109 @@ test('sequence settings, range and graphic template are applied and read back', 
   f.module.SequenceEditor.getEditor().insertMogrtFromPath = async (file) => { depthActions.push(['mogrt', file]); return [{}]; };
   assert.equal((await f.run('insertMogrt', { path: 'titles/a.mogrt', timeTicks: '0', videoTrackIndex: 0, audioTrackIndex: -1 })).insertedItems, 1);
   assert.deepEqual(depthActions.at(-1), ['mogrt', '/root/titles/a.mogrt']);
+});
+
+function withTemplate(f, { defaultLength = 200n, shift = false, locked = false } = {}) {
+  f.apiHost.version = '27.0.1';
+  const track = f.addVideoTrack();
+  class Text {
+    constructor(value) { this.value = value; this.font = 'Base'; }
+    getText() { return this.value; } setText(v) { this.value = v; return true; }
+    isFontNameEditable() { return !locked; } setFontName(v) { this.font = v; return true; }
+    isFontSizeEditable() { return !locked; } setFontSize(v) { this.size = v; return true; }
+  }
+  const inserts = [];
+  f.module.SequenceEditor.getEditor().insertMogrtFromPath = async (path, time, v, a) => {
+    inserts.push([path, time.ticks, v, a]);
+    if (shift) for (const c of f.v.clips) { c.start += 10n; c.end += 10n; }
+    const c = f.clip(track, time.ticks, BigInt(time.ticks) + defaultLength, { id: 'template' });
+    const graphic = f.component('AE.ADBE Capsule');
+    graphic.params.push({ name: 'Comment', value: { getText: () => 'note' }, varying: false, keys: [] },
+      { name: 'Title', value: new Text('Default'), varying: false, keys: [] },
+      { name: 'Subtitle', value: new Text('Second'), varying: false, keys: [] });
+    c.components.push(graphic);
+    return [c.native];
+  };
+  const texts = (name = 'Title') => track.clips.map((c) => c.components[1].params.find((p) => p.name === name).value);
+  return { track, inserts, texts };
+}
+const CAPTIONS = [{ startTicks: '0', endTicks: '30', text: 'One' }, { startTicks: '40', endTicks: '90', text: 'Two' }];
+
+test('add_captions places, trims and fills one template per row without touching other tracks', async () => {
+  const f = fixture(); pair(f, 0, 100); f.own(); const t = withTemplate(f);
+  const result = await f.run('addCaptions', { path: 'titles/sub.mogrt', videoTrackIndex: 1, captions: CAPTIONS, fontName: 'Inter-Bold', fontSize: 60 });
+  assert.deepEqual([result.added, result.nextRow, result.textParam], [2, null, 'Title']);
+  assert.deepEqual(t.inserts, [['/root/titles/sub.mogrt', '0', 1, -1], ['/root/titles/sub.mogrt', '40', 1, -1]]);
+  assert.deepEqual(t.track.clips.map((c) => [c.start, c.end]), [[0n, 30n], [40n, 90n]]);
+  assert.deepEqual(t.texts().map((x) => [x.value, x.font, x.size]), [['One', 'Inter-Bold', 60], ['Two', 'Inter-Bold', 60]]);
+  assert.deepEqual(t.texts('Subtitle').map((x) => x.value), ['Second', 'Second']);
+  assert.deepEqual([f.layout()[0], f.layout()[2]], [['0-100@1000'], ['0-100@1000']]);
+  await assert.rejects(f.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }), { code: 'TRACK_NOT_EMPTY' });
+  const effects = await f.run('listClipEffects', { trackType: 'video', trackIndex: 1, clipIndex: 0, componentIndex: 1 });
+  assert.equal(effects.parameters.find((p) => p.name === 'Title').value, 'One');
+  const changed = await f.run('setGraphicText', { ...f.locator(t.track, 1), text: 'New', textParam: 'Subtitle' });
+  assert.deepEqual(changed.text, 'New');
+  await assert.rejects(f.run('setGraphicText', { ...f.locator(t.track, 1), text: 'x', textParam: 'Missing' }), { code: 'TEXT_NOT_FOUND' });
+  await assert.rejects(f.run('setGraphicText', { ...f.locator(f.v, 0), text: 'x' }), { code: 'TEXT_NOT_FOUND' });
+});
+
+test('add_captions stops between rows near the deadline and reports partial failures', async () => {
+  const f = fixture(); f.own(); const t = withTemplate(f);
+  const slow = await f.commands.addCaptions(f.args({ path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }), Date.now() + 3000);
+  assert.deepEqual([slow.added, slow.nextRow], [1, 1]);
+  assert.equal(t.track.clips.length, 1);
+  const rest = await f.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS.slice(slow.nextRow) });
+  assert.equal(rest.added, 1);
+
+  const g = fixture(); pair(g, 0, 100); withTemplate(g, { shift: true });
+  await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }), { code: 'SOURCE_SEQUENCE_PROTECTED' });
+  g.own();
+  await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: [{ startTicks: '5', endTicks: '30', text: 'x' }] }),
+    { code: 'TIME_NOT_ON_FRAME' });
+  await assert.rejects(g.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS }),
+    (e) => e.code === 'OPERATION_OUTCOME_UNKNOWN' && /changed other clips/.test(e.message));
+  const h = fixture(); h.own(); withTemplate(h, { locked: true });
+  await assert.rejects(h.run('addCaptions', { path: 'a.mogrt', videoTrackIndex: 1, captions: CAPTIONS, fontSize: 20 }),
+    (e) => e.code === 'OPERATION_OUTCOME_UNKNOWN' && /font size/.test(e.message));
+});
+
+test('animate_clip writes exact keyframes, easing and refuses silent replacement', async () => {
+  const f = fixture(); const c = f.clip(f.v, 50, 150); f.own();
+  f.module.PointF = class { constructor(x, y) { this.x = x; this.y = y; } };
+  f.module.Constants.InterpolationMode = { LINEAR: 0, BEZIER: 5, HOLD: 4 };
+  const make = (name, value) => ({ name, value, varying: false, keys: [] });
+  // Localized display names fall back to the fixed parameter order.
+  c.components[0].params.splice(0, 1, make('Положение', [0.5, 0.5]), { ...make('Масштаб', 100), stopwatch: true },
+    make('w', 100), make('u', true), make('Поворот', 0), make('Опорная', [0.5, 0.5]));
+  const opacity = f.component('AE.ADBE Opacity'); opacity.params.splice(0, 1, make('Opacity', 100)); c.components.push(opacity);
+  const animations = [
+    { property: 'scale', keyframes: [{ offsetTicks: '0', value: 80 }, { offsetTicks: '20', value: 110 }] },
+    { property: 'position', keyframes: [{ offsetTicks: '0', value: [0.2, 0.5] }, { offsetTicks: '100', value: [0.5, 0.5] }] },
+    { property: 'opacity', keyframes: [{ offsetTicks: '0', value: 0 }, { offsetTicks: '10', value: 100 }] },
+  ];
+  const result = await f.run('animateClip', { ...f.locator(f.v, 0), animations, easing: 'ease' });
+  assert.deepEqual(result.properties.map((p) => [p.property, p.before, p.keyframeTicks]),
+    [['scale', 100, ['1000', '1020']], ['position', [0.5, 0.5], ['1000', '1100']], ['opacity', 100, ['1000', '1010']]]);
+  assert.deepEqual(c.components[0].params[1].keys, [{ at: '1000', value: 80, mode: 5 }, { at: '1020', value: 110, mode: 5 }]);
+  const again = { ...f.locator(f.v, 0), animations: animations.slice(0, 1), easing: 'linear' };
+  await assert.rejects(f.run('animateClip', again), { code: 'PARAM_IS_KEYFRAMED' });
+  const replaced = await f.run('animateClip', { ...again, replace: true, timeBase: 'clip' });
+  assert.deepEqual(replaced.properties[0].keyframeTicks, ['0', '20']);
+  await assert.rejects(f.run('animateClip', { ...again, replace: true, animations: [{ property: 'opacity',
+    keyframes: [{ offsetTicks: '0', value: 0 }, { offsetTicks: '101', value: 1 }] }] }), { code: 'INVALID_REQUEST' });
+});
+
+test('caption and animation contracts reject malformed rows', () => {
+  const f = fixture(); f.clip(f.v, 0, 100);
+  const captions = (rows) => () => validateArgs('add_captions', f.args({ path: 'a.mogrt', videoTrackIndex: 1, captions: rows }));
+  assert.doesNotThrow(captions(CAPTIONS));
+  for (const rows of [[], CAPTIONS.slice().reverse(), [{ ...CAPTIONS[0], endTicks: '0' }], [{ ...CAPTIONS[0], text: ' ' }],
+    [{ ...CAPTIONS[0], style: 1 }], Array(21).fill(CAPTIONS[0])]) assert.throws(captions(rows), { code: 'INVALID_REQUEST' });
+  const animate = (rows) => () => validateArgs('animate_clip', { ...f.args(f.locator(f.v, 0)), easing: 'ease', animations: rows });
+  const keys = [{ offsetTicks: '0', value: 1 }, { offsetTicks: '5', value: 2 }];
+  assert.doesNotThrow(animate([{ property: 'scale', keyframes: keys }]));
+  for (const rows of [[{ property: 'blur', keyframes: keys }], [{ property: 'position', keyframes: keys }],
+    [{ property: 'scale', keyframes: keys.slice(1) }], [{ property: 'scale', keyframes: keys.slice().reverse() }],
+    [{ property: 'scale', keyframes: keys }, { property: 'scale', keyframes: keys }]])
+    assert.throws(animate(rows), { code: 'INVALID_REQUEST' });
 });

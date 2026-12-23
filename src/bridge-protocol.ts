@@ -172,6 +172,11 @@ export function validateArgs(command: unknown, value: unknown): BridgeArgs {
       validateRows(field.type, entry, field.min ?? 0, field.max ?? 50);
       valid = true;
     }
+    if (field.type === 'captions' || field.type === 'animations') {
+      if (field.type === 'captions') validateCaptions(entry, field.max ?? 20);
+      else validateAnimations(entry, field.max ?? 5);
+      valid = true;
+    }
     if (field.type === 'renderItems') {
       if (!Array.isArray(entry) || entry.length < 1 || entry.length > 10)
         throw new BridgeError('INVALID_REQUEST', 'Provide 1–10 render items.');
@@ -259,6 +264,57 @@ export function validateRows(type: 'clips' | 'ranges', value: unknown, min: numb
       const key = `${row.trackType}:${row.trackIndex}:${row.clipIndex}`;
       if (seen.has(key)) throw new BridgeError('INVALID_REQUEST', 'List each clip once.');
       seen.add(key);
+    }
+  }
+}
+
+export interface CaptionRow { startTicks: string; endTicks: string; text: string }
+export interface AnimationRow {
+  property: 'position' | 'scale' | 'rotation' | 'anchor' | 'opacity';
+  keyframes: Array<{ offsetTicks: string; value: number | [number, number] }>;
+}
+const isTicks = (v: unknown): v is string => typeof v === 'string' && /^(0|[1-9][0-9]{0,19})$/.test(v);
+
+/** Ordered, disjoint caption rows with plain text. */
+export function validateCaptions(value: unknown, max: number): asserts value is CaptionRow[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > max)
+    throw new BridgeError('INVALID_REQUEST', `Provide 1–${max} captions.`);
+  let previous = 0n;
+  for (const raw of value) {
+    const row = object(raw);
+    onlyKeys(row, ['startTicks', 'endTicks', 'text']);
+    if (!isTicks(row.startTicks) || !isTicks(row.endTicks) || typeof row.text !== 'string' ||
+        !row.text.trim() || row.text.length > 500 || row.text.includes('\u0000'))
+      throw new BridgeError('INVALID_REQUEST', 'Each caption needs startTicks, endTicks and 1–500 characters of text.');
+    if (BigInt(row.startTicks) < previous || BigInt(row.endTicks) <= BigInt(row.startTicks))
+      throw new BridgeError('INVALID_REQUEST', 'Captions must be ordered, nonempty and must not overlap.');
+    previous = BigInt(row.endTicks);
+  }
+}
+
+/** One entry per intrinsic property, each with 2–20 ordered keyframes. */
+export function validateAnimations(value: unknown, max: number): asserts value is AnimationRow[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > max)
+    throw new BridgeError('INVALID_REQUEST', `Provide 1–${max} animated properties.`);
+  const finite = (v: unknown) => typeof v === 'number' && Number.isFinite(v);
+  const seen = new Set<unknown>();
+  for (const raw of value) {
+    const row = object(raw);
+    onlyKeys(row, ['property', 'keyframes']);
+    if (!['position', 'scale', 'rotation', 'anchor', 'opacity'].includes(row.property as string) || seen.has(row.property))
+      throw new BridgeError('INVALID_REQUEST', 'Animate position, scale, rotation, anchor or opacity, each once.');
+    seen.add(row.property);
+    if (!Array.isArray(row.keyframes) || row.keyframes.length < 2 || row.keyframes.length > 20)
+      throw new BridgeError('INVALID_REQUEST', 'Provide 2–20 keyframes per property.');
+    const pair = row.property === 'position' || row.property === 'anchor';
+    let previous = -1n;
+    for (const entry of row.keyframes) {
+      const key = object(entry);
+      onlyKeys(key, ['offsetTicks', 'value']);
+      if (!isTicks(key.offsetTicks) || BigInt(key.offsetTicks) <= previous ||
+          !(pair ? Array.isArray(key.value) && key.value.length === 2 && key.value.every(finite) : finite(key.value)))
+        throw new BridgeError('INVALID_REQUEST', 'Keyframes need increasing offsetTicks and a number, or [x,y] for position and anchor.');
+      previous = BigInt(key.offsetTicks);
     }
   }
 }

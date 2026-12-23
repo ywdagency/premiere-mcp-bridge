@@ -44,6 +44,18 @@ function inputSchema(fields) {
       startTicks: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
       endTicks: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
     }).strict()).min(field.min ?? 0).max(field.max ?? 50);
+    if (field.type === 'captions') schema = z.array(z.object({
+      startTicks: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
+      endTicks: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
+      text: z.string().min(1).max(500),
+    }).strict()).min(1).max(field.max ?? 20);
+    if (field.type === 'animations') schema = z.array(z.object({
+      property: z.enum(['position', 'scale', 'rotation', 'anchor', 'opacity']),
+      keyframes: z.array(z.object({
+        offsetTicks: z.string().regex(/^(0|[1-9][0-9]{0,19})$/),
+        value: z.union([z.number(), z.array(z.number()).length(2)]),
+      }).strict()).min(2).max(20),
+    }).strict()).min(1).max(field.max ?? 5);
     if (field.type === 'renderItems') schema = z.array(z.object({
       item: z.string().regex(/^[a-zA-Z0-9_-]{1,128}$/),
       outputPath: z.string().min(1).max(1024),

@@ -30,6 +30,11 @@ const clip: Record<string, Field> = {
   clipIndex: { type: 'integer', required: true, min: 0, max: 99999 },
   expectedProjectItemId: id, expectedStartTicks: ticks, expectedEndTicks: ticks,
 };
+const textStyle: Record<string, Field> = {
+  textParam: { type: 'string', min: 1, max: 128, description: 'Exact name of the template text field; the first text field when omitted.' },
+  fontName: { type: 'string', min: 1, max: 128, description: 'PostScript font name, if the template allows it.' },
+  fontSize: { type: 'integer', min: 1, max: 2000 },
+};
 const readSequence: Record<string, Field> = { projectId: id, sequenceId: optionalId };
 
 const read = (description: string, fields: Record<string, Field>, minVersion = '25.6'): CommandSpec =>
@@ -101,6 +106,18 @@ export const TIMELINE_COMMANDS = {
       frameRate: { type: 'string', pattern: '^[0-9]{1,4}(\\.[0-9]{1,4})?$', max: 10 } }),
   insert_mogrt: write('Insert a .mogrt title/graphic template from the project folder onto the timeline.' + OWNED,
     { ...sequenceWrite, path, timeTicks: ticks, videoTrackIndex: placementIndex, audioTrackIndex: placementIndex }),
+
+  add_captions: write('Animated subtitles: place one .mogrt template from the project folder per caption row, set its text and trim it to the row. Use rows from get_clip_transcript converted to sequence ticks. The video track must be empty from the first row on. If time runs out, returns nextRow: send the remaining rows with a new operationId.' + OWNED,
+    { ...sequenceWrite, path, videoTrackIndex: trackIndex,
+      audioTrackIndex: { ...placementIndex, required: false, description: 'Track for template audio; default -1 (none).' },
+      captions: { type: 'captions', required: true, min: 1, max: 20 }, ...textStyle }, '27.0'),
+  set_graphic_text: write('Change the text, font or size of a graphic-template clip already on the timeline.' + OWNED,
+    { ...clip, text: { type: 'string', min: 1, max: 500 }, ...textStyle }, '27.0'),
+  animate_clip: write('Animate position, scale, rotation, anchor or opacity of a video clip with keyframes (zoom, slide, pop, fade). offsetTicks counts from the visible clip start. Read current values and their units with list_clip_effects first.' + OWNED,
+    { ...clip, animations: { type: 'animations', required: true, min: 1, max: 5 },
+      easing: { type: 'string', enum: ['linear', 'ease', 'hold'], required: true },
+      replace: { type: 'boolean', description: 'Replace existing keyframes of these properties; otherwise they are refused.' },
+      timeBase: { type: 'string', enum: ['source', 'clip', 'sequence'], description: 'Host time base for keyframes; default source (clip In point + offset).' } }),
 
   export_frame: write('Export one frame of a sequence to a new PNG/JPG/TIFF path in the project folder. Returns a jobId for api_get_job.',
     { ...sequenceWrite, timeTicks: ticks, outputPath: path, width: { type: 'integer', required: true, min: 16, max: 16384 },
