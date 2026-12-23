@@ -150,7 +150,8 @@ export class TimelineCommands {
       for (let index = 0; index < count && tracks.length < 128; index++) {
         const track = await sequence[`get${prefix}Track`](index);
         tracks.push({ type: kind, index, name: clipped(track.name, 128), muted: await track.isMuted?.() ?? null,
-          clips: this.items(track).length, transitions: kind === 'caption' ? 0 : this.items(track, 'TRANSITION').length });
+          clips: this.items(track).length, transitions: kind === 'caption' ? 0 : this.items(track, 'TRANSITION').length,
+          ...(this.supports('27.1') ? { locked: track.locked ?? null, targeted: track.isTargeted?.() ?? null } : {}) });
       }
     }
     return this.result(project, sequence, { readOnly: true, tracks });
@@ -444,6 +445,28 @@ export class TimelineCommands {
     if (created.length !== 1) fail('OPERATION_OUTCOME_UNKNOWN', 'The new subclip was not confirmed. Inspect the Project panel.');
     return { projectId: args.projectId, sourceItemId: args.itemId, itemId: created[0].id, name: clipped(created[0].name), saved: false };
   }
+  async createLayerItem(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if ((args.kind === 'color_matte') !== (args.color !== undefined)) fail('INVALID_REQUEST', 'color is required for a color matte and only for it.');
+    const { project, sequence } = await this.target(args, expiresAt);
+    const settings = await sequence.getSettings(), rect = await settings.getVideoFrameRect(), rate = await settings.getVideoFrameRate();
+    const size = { width: rect.width, height: rect.height }, actions = this.ppro.ProjectActions;
+    const before = new Set((await listProjectItems(this.host, project)).map((entry) => entry.id));
+    const channel = (at: number) => parseInt(String(args.color).slice(at, at + 2), 16) / 255;
+    const tracked = this.tracking(project);
+    return this.multiStep(async () => {
+      this.transaction(tracked.project, expiresAt, 'MCP: create layer', () => [
+        args.kind === 'adjustment_layer' ? actions.createAdjustmentLayerProjectItemAction(project, rate, size)
+          : args.kind === 'transparent_video' ? actions.createTransparentVideoProjectItemAction(project, rate, size)
+            : actions.createColorMatteProjectItemAction(project, new this.ppro.Color(channel(1), channel(3), channel(5), 1), rate,
+              { ...size, ...(args.name === undefined ? {} : { name: args.name }) })]);
+      const created = (await listProjectItems(this.host, project)).filter((entry) => !before.has(entry.id));
+      if (created.length !== 1) fail('OPERATION_OUTCOME_UNKNOWN', 'The new item was not confirmed. Inspect the Project panel.');
+      const [item] = created;
+      if (args.name !== undefined && item.name !== args.name)
+        this.transaction(tracked.project, expiresAt, 'MCP: name layer', () => [item.native.createSetNameAction(args.name)]);
+      return this.result(project, sequence, { itemId: item.id, name: clipped(args.name ?? item.name), kind: args.kind, ...size });
+    }, tracked.started);
+  }
   async attachProxy(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     const { source } = await this.writableSource(args, expiresAt);
     if (!await source.canProxy()) fail('PROXY_NOT_SUPPORTED', 'Premiere cannot attach a proxy to this item.');
@@ -548,6 +571,32 @@ export class TimelineCommands {
       fail('UNSUPPORTED_CLIP_SPEED', 'Only 1x forward clips can be split.');
     if (at % frame !== 0n) fail('TIME_NOT_ON_FRAME', 'The cut time must be on a sequence frame.');
   }
+  /** Native razor, Premiere 27.1. Undefined on older hosts, which use the emulation in splitAt. */
+  private async razor(sequence: any): Promise<any> {
+    if (!this.supports('27.1')) return undefined;
+    const editor = await this.ppro.SequenceEditor.getEditor(sequence);
+    return typeof editor.createRazorTrackAction === 'function' ? editor : undefined;
+  }
+  private async razorAt(project: any, sequence: any, editor: any, targets: Array<{ track: Track; clip: Clip }>, at: bigint, expiresAt: number): Promise<number> {
+    const media = (kind: Kind) => this.ppro.Constants.MediaType[kind === 'video' ? 'VIDEO' : 'AUDIO'];
+    this.transaction(project, expiresAt, 'MCP: split', () => targets.map(({ track }) =>
+      editor.createRazorTrackAction(media(track.kind), track.index, this.time(at), false, media('video'))));
+    const after = await this.layout(sequence);
+    for (const { track, clip } of targets) {
+      const halves = after.find((t) => t.kind === track.kind && t.index === track.index)!.clips.filter((c) => c.itemId === clip.itemId);
+      if (!halves.some((c) => c.start === clip.start && c.end === at) || !halves.some((c) => c.start === at && c.end === clip.end))
+        fail('OPERATION_OUTCOME_UNKNOWN', 'Premiere did not split every clip at this time. Inspect the sequence.');
+    }
+    return targets.length;
+  }
+  private async refuseTransitionsAt(tracks: Track[], at: bigint): Promise<void> {
+    for (const track of tracks)
+      for (const item of this.items(track.native, 'TRANSITION')) {
+        const [start, end] = [await item.getStartTime(), await item.getEndTime()];
+        if (BigInt(start.ticks) < at && at < BigInt(end.ticks))
+          fail('UNSUPPORTED_LAYOUT', 'A transition covers this time. Choose another time or remove the transition first.');
+      }
+  }
   private crossing(tracks: Track[], at: bigint): Array<{ track: Track; clip: Clip }> {
     return tracks.flatMap((track) => track.clips.filter((clip) => clip.start < at && at < clip.end).map((clip) => ({ track, clip })));
   }
@@ -555,6 +604,12 @@ export class TimelineCommands {
   private async splitAt(project: any, sequence: any, at: bigint, frame: bigint, expiresAt: number,
     only?: { kind: Kind; index: number }): Promise<number> {
     let cuts = 0;
+    const native = await this.razor(sequence);
+    if (native) {
+      const targets = this.crossing(await this.layout(sequence), at)
+        .filter(({ track }) => !only || (track.kind === only.kind && track.index === only.index));
+      return targets.length ? this.razorAt(project, sequence, native, targets, at, expiresAt) : 0;
+    }
     for (let guard = 0; guard < MAX_CLIPS; guard++) {
       const tracks = await this.layout(sequence);
       const end = tracks.reduce((max, t) => t.clips.reduce((m, c) => (c.end > m ? c.end : m), max), 0n);
@@ -632,8 +687,13 @@ export class TimelineCommands {
     const targets = this.crossing(await this.layout(sequence), at)
       .filter(({ track }) => !only || (track.kind === only.kind && track.index === only.index));
     if (!targets.length) fail('NOTHING_TO_SPLIT', 'No clip crosses this time.');
-    await this.refuseTransitions(targets.map((t) => t.track));
-    for (const { clip } of targets) await this.checkSplittable(clip, at, frame);
+    if (await this.razor(sequence)) {
+      if (at % frame !== 0n) fail('TIME_NOT_ON_FRAME', 'The cut time must be on a sequence frame.');
+      await this.refuseTransitionsAt(targets.map((t) => t.track), at);
+    } else {
+      await this.refuseTransitions(targets.map((t) => t.track));
+      for (const { clip } of targets) await this.checkSplittable(clip, at, frame);
+    }
     const tracked = this.tracking(project);
     const cuts = await this.multiStep(() => this.splitAt(tracked.project, sequence, at, frame, expiresAt, only), tracked.started);
     return this.result(project, sequence, { splitClips: cuts, timeTicks: args.timeTicks });
@@ -683,6 +743,65 @@ export class TimelineCommands {
       return this.result(project, sequence, { removedRanges: ranges.length, removedClipParts: discard.length,
         closedGaps: close, removedTicks: String(ranges.reduce((sum, r) => sum + r.end - r.start, 0n)) });
     }, tracked.started);
+  }
+
+  async setClipSpeed(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (args.speed === undefined && args.reverse === undefined) fail('INVALID_REQUEST', 'Provide speed and/or reverse.');
+    if (args.keepDuration === true && args.ripple === true) fail('INVALID_REQUEST', 'ripple has no effect when the length stays the same.');
+    const { project, sequence } = await this.target(args, expiresAt);
+    const locators = args.clips as BridgeArgs[], frame = await this.frame(sequence);
+    const scaled = (value: number) => BigInt(Math.round(value * 1e4));
+    const parts: Array<{ kind: Kind; index: number; clip: Clip; speed: number }> = [];
+    for (const locator of locators) {
+      const clip = await this.observe(await this.locate(sequence, locator), locator.clipIndex as number);
+      parts.push({ kind: locator.trackType as Kind, index: locator.trackIndex as number, clip, speed: Math.abs(Number(await clip.native.getSpeed())) });
+    }
+    const [first] = parts;
+    if (new Set(parts.map((p) => `${p.kind}:${p.index}`)).size !== parts.length ||
+        parts.some((p) => p.clip.start !== first.clip.start || p.clip.end !== first.clip.end || scaled(p.speed) !== scaled(first.speed)))
+      fail('INVALID_REQUEST', 'List one clip, or its linked parts with the same start, end and speed on different tracks.');
+    if (!(first.speed > 0)) fail('UNSUPPORTED_CLIP_SPEED', 'This clip has no constant speed to change from.');
+    const speed = args.speed === undefined ? first.speed : Number(args.speed);
+    if (!(speed >= 0.01 && speed <= 100)) fail('INVALID_REQUEST', 'speed must be from 0.01 to 100.');
+    const length = first.clip.end - first.clip.start;
+    let wanted = length;
+    if (args.keepDuration !== true && scaled(speed) !== scaled(first.speed)) {
+      // Same source range: old length x old speed / new speed, rounded to a frame.
+      const unit = scaled(speed) * frame;
+      wanted = (length * scaled(first.speed) + unit / 2n) / unit * frame;
+      if (wanted < frame) wanted = frame;
+    }
+    const end = first.clip.start + wanted;
+    if (wanted > length && args.ripple !== true)
+      for (const { kind, index } of parts)
+        for (const native of this.items(await this.track(sequence, kind, index))) {
+          const start = BigInt((await native.getStartTime()).ticks);
+          if (start >= first.clip.end && start < end)
+            fail('NO_ROOM', 'The slower clip would run into the next clip. Pass ripple=true, or make room first.');
+        }
+    const options = new this.ppro.ClipSpeedOptions();
+    options.setSpeed(speed);
+    options.setDuration(this.time(wanted));
+    options.setRippleEdit(args.ripple === true);
+    if (args.reverse !== undefined) options.setReverseSpeed(args.reverse);
+    if (args.maintainPitch !== undefined) options.setMaintainAudioPitch(args.maintainPitch);
+    this.selectionTransaction(project, expiresAt, 'MCP: clip speed', parts.map((p) => p.clip.native),
+      (selection) => this.ppro.ClipSpeed.createSetClipSpeedAction(selection, options));
+    const clips = [];
+    for (const { kind, index, clip } of parts) {
+      let found: Clip | undefined;
+      for (const [position, native] of this.items(await this.track(sequence, kind, index)).entries()) {
+        const row = await this.observe(native, position);
+        if (row.start === clip.start && row.itemId === clip.itemId) found = row;
+      }
+      const now = found && Math.abs(Number(await found.native.getSpeed())), reversed = found && !!(await found.native.isSpeedReversed());
+      if (!found || !(Math.abs(now! - speed) <= speed * 0.005) || (args.reverse !== undefined && reversed !== args.reverse))
+        return fail('OPERATION_OUTCOME_UNKNOWN', 'Premiere accepted the edit but the new speed was not confirmed. Inspect the clip.');
+      clips.push({ trackType: kind, trackIndex: index, clipIndex: found.index, projectItemId: found.itemId, startTicks: String(found.start),
+        endTicks: String(found.end), speed: now, reversed });
+    }
+    return this.result(project, sequence, { clips, previousSpeed: first.speed, requestedEndTicks: String(end),
+      lengthAsRequested: clips.every((c) => c.endTicks === String(end)) });
   }
 
   async setClipState(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
@@ -849,6 +968,27 @@ export class TimelineCommands {
     }
     return params;
   }
+  async saveEffectPreset(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
+    if (!String(args.outputPath).toLowerCase().endsWith('.prfpset')) fail('INVALID_API_ARGUMENT', 'Use a .prfpset output path.');
+    const { project, sequence } = await this.target(args, expiresAt);
+    const clip = await this.locate(sequence, args), chain = await clip.getComponentChain();
+    const count = Math.min(await chain.getComponentCount(), 64), components: any[] = [], effects: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const component = await chain.getComponentAtIndex(i), matchName = String(await component.getMatchName());
+      if (INTRINSIC_COMPONENT.test(matchName) ? args.what === 'effects' : args.what === 'motion') continue;
+      components.push(component);
+      effects.push(clipped(matchName));
+    }
+    if (!components.length) fail('EFFECT_NOT_FOUND', 'This clip has no effects of this kind to save.');
+    const file = await this.host.path(args.outputPath as string, 'write');
+    const mode = { scale: 'SCALE', start: 'ANCHOR_TO_IN_POINT', end: 'ANCHOR_TO_OUT_POINT' }[(args.timing as string) ?? 'start']!;
+    this.gate(expiresAt);
+    if (!await this.ppro.EffectPresets.createFile(clip, components, { name: args.name, description: args.presetDescription ?? '',
+      timingMode: this.ppro.Constants.EffectPresetTimingMode[mode], outputPath: file }))
+      fail('HOST_WRITE_FAILED', 'Premiere did not write the preset file.');
+    return this.result(project, sequence, { outputPath: args.outputPath, effects });
+  }
+
   async copyEffects(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     const { project, sequence } = await this.target(args, expiresAt);
     const source = await this.locate(sequence, args), video = args.trackType === 'video';
@@ -1082,18 +1222,30 @@ export class TimelineCommands {
   // Tracks and sequence
 
   async setTrack(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
-    if (args.muted === undefined && args.name === undefined) fail('INVALID_REQUEST', 'Provide muted and/or name.');
+    if (['muted', 'name', 'locked', 'targeted'].every((key) => args[key] === undefined))
+      fail('INVALID_REQUEST', 'Provide muted, name, locked and/or targeted.');
+    const newer = this.supports('27.1');
+    if ((args.locked !== undefined || args.targeted !== undefined) && !newer)
+      fail('UNSUPPORTED_HOST', 'Track locking and targeting require Premiere 27.1 or newer.');
     if (args.name !== undefined && !this.supports('26.3')) fail('UNSUPPORTED_HOST', 'Track renaming requires Premiere 26.3 or newer.');
     const { project, sequence } = await this.target(args, expiresAt);
     const track = await this.track(sequence, args.trackType as Kind, args.trackIndex as number);
     if (args.name !== undefined)
       this.transaction(project, expiresAt, 'MCP: rename track', () => [track.createSetNameAction(args.name)]);
+    if (args.locked !== undefined || args.targeted !== undefined)
+      this.transaction(project, expiresAt, 'MCP: track state', () => [
+        ...(args.locked === undefined ? [] : [track.createSetLockedAction(args.locked)]),
+        ...(args.targeted === undefined ? [] : [track.createSetTargetedAction(args.targeted)]),
+      ]);
     if (args.muted !== undefined) {
       this.gate(expiresAt);
       if (!await track.setMute(args.muted)) fail('OPERATION_OUTCOME_UNKNOWN', 'Premiere did not confirm the mute change.');
     }
     const current = await this.track(sequence, args.trackType as Kind, args.trackIndex as number);
-    return this.result(project, sequence, { name: clipped(current.name, 128), muted: await current.isMuted() });
+    if ((args.locked !== undefined && current.locked !== args.locked) || (args.targeted !== undefined && current.isTargeted() !== args.targeted))
+      fail('OPERATION_OUTCOME_UNKNOWN', 'Premiere did not confirm the track lock or targeting.');
+    return this.result(project, sequence, { name: clipped(current.name, 128), muted: await current.isMuted(),
+      ...(newer ? { locked: current.locked, targeted: current.isTargeted() } : {}) });
   }
   async setSequenceRange(args: BridgeArgs, expiresAt: number): Promise<Record<string, unknown>> {
     if (BigInt(args.inTicks as string) >= BigInt(args.outTicks as string)) fail('INVALID_REQUEST', 'inTicks must be before outTicks.');

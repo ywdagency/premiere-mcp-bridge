@@ -1,6 +1,6 @@
 # Recipes
 
-Replace the sample IDs and ticks with values you have just read. Contents: [pauses](#remove-pauses) · [words](#cut-by-words) · [subtitles](#subtitles-from-speech) · [sync](#sync-by-sound) · [clip address](#the-address-of-a-clip) · [zoom](#zoom-or-move-the-picture) · [same look](#same-look-on-several-clips) · [sound fades](#sound-fades) · [assembly](#assemble-from-a-script) · [missing media](#missing-media) · [export](#export-and-check).
+Replace the sample IDs and ticks with values you have just read. Contents: [pauses](#remove-pauses) · [words](#cut-by-words) · [subtitles](#subtitles-from-speech) · [sync](#sync-by-sound) · [clip address](#the-address-of-a-clip) · [zoom](#zoom-or-move-the-picture) · [speed](#change-clip-speed) · [same look](#same-look-on-several-clips) · [sound fades](#sound-fades) · [assembly](#assemble-from-a-script) · [missing media](#missing-media) · [export](#export-and-check).
 
 ## The address of a clip
 
@@ -75,6 +75,16 @@ Read `list_clip_effects` for the clip first and use its current values and units
 ```
 
 Animate one clip, then ask the person to look at the timing before doing many: the time base is not confirmed for every Premiere version. If the movement is shifted, use `timeBase` `clip` or `sequence` with `replace: true`.
+
+## Change clip speed
+
+Needs Premiere 27.1. List the picture and its linked sound together. `speed` is a multiplier: `"2"` is twice as fast, `"0.5"` is half speed.
+
+```json
+{"tool": "premiere_set_clip_speed", "arguments": {"projectId": "P", "sequenceId": "S", "operationId": "3b4c5d6e-7f80-4912-a3b4-c5d6e7f8091a", "speed": "2", "maintainPitch": true, "clips": [{"trackType": "video", "trackIndex": 0, "clipIndex": 1, "expectedProjectItemId": "I", "expectedStartTicks": "0", "expectedEndTicks": "2540160000000"}, {"trackType": "audio", "trackIndex": 0, "clipIndex": 1, "expectedProjectItemId": "I", "expectedStartTicks": "0", "expectedEndTicks": "2540160000000"}]}}
+```
+
+A faster clip leaves a gap unless `ripple` is true. A slower one needs room or `ripple`; `NO_ROOM` means the next clip is in the way. Ripple can move clips on other tracks, so read the sequence back. If `lengthAsRequested` is false, tell the person the real length.
 
 ## Same look on several clips
 

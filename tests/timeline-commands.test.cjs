@@ -567,3 +567,141 @@ test('source tools create subclips, attach proxies, relink missing media and sta
   assert.ok((await speak({ replace: true })).jobId);
   assert.deepEqual(started, [[media, { language: 'en-US' }]]);
 });
+
+// Shapes follow Adobe's 27.1 beta type declarations; no live 27.1 host was available.
+function withNewer(f, { slip = 0n } = {}) {
+  f.apiHost.version = '27.1.0';
+  const calls = [];
+  Object.assign(f.module.Constants.MediaType, { VIDEO: 'video', AUDIO: 'audio' });
+  const find = (native) => [...f.v.clips, ...f.a.clips].find((c) => c.native === native);
+  f.module.SequenceEditor.getEditor().createRazorTrackAction = (type, index, at, linked, align) => () => {
+    calls.push(['razor', type, index, at.ticks, linked, align]);
+    const track = type === 'video' ? f.v : f.a, t = BigInt(at.ticks) + slip;
+    const c = track.clips.find((x) => x.start < t && t < x.end);
+    const right = f.clip(track, t, c.end, { id: c.id, sourceIn: c.sourceIn + t - c.start });
+    right.speed = c.speed; c.end = t;
+  };
+  f.module.ClipSpeedOptions = class {
+    setSpeed(v) { this.speed = v; return this; } setDuration(v) { this.duration = v.ticks; return this; }
+    setRippleEdit(v) { this.ripple = v; return this; } setReverseSpeed(v) { this.reverse = v; return this; }
+    setMaintainAudioPitch(v) { this.pitch = v; return this; }
+  };
+  f.module.ClipSpeed = { createSetClipSpeedAction: (selection, o) => { const items = selection.items.slice(); return () => {
+    calls.push(['speed', items.length, { ...o }]);
+    for (const native of items) { const c = find(native); c.speed = o.speed; c.end = c.start + BigInt(o.duration) + slip;
+      if (o.reverse !== undefined) c.native.isSpeedReversed = async () => o.reverse; }
+  }; } };
+  for (const track of [f.v, f.a]) {
+    track.locked = false; track.targeted = true;
+    Object.defineProperty(track.native, 'locked', { get: () => track.locked });
+    track.native.isTargeted = () => track.targeted;
+    track.native.createSetLockedAction = (v) => () => { track.locked = v; };
+    track.native.createSetTargetedAction = (v) => () => { track.targeted = v; };
+  }
+  return { calls };
+}
+
+test('commands for Premiere 27.1 are refused on older hosts before any edit', async () => {
+  const f = fixture(); pair(f, 0, 100); f.apiHost.version = '27.0.1';
+  const dispatch = createDispatcher(f.apiHost, f.control, f.api), at = f.locator(f.v, 0);
+  const send = (command, extra) => dispatch({ command, expiresAt: Date.now() + 10000, args: f.args(extra) });
+  await assert.rejects(send('set_clip_speed', { clips: [at], speed: '2' }), { code: 'UNSUPPORTED_HOST' });
+  await assert.rejects(send('save_effect_preset', { ...at, name: 'x', outputPath: 'x.prfpset', what: 'all' }), { code: 'UNSUPPORTED_HOST' });
+  await assert.rejects(send('create_layer_item', { kind: 'adjustment_layer' }), { code: 'UNSUPPORTED_HOST' });
+  await assert.rejects(send('set_track', { trackType: 'video', trackIndex: 0, locked: true, muted: true }), { code: 'UNSUPPORTED_HOST' });
+  assert.equal(f.v.muted, false);
+  assert.equal('locked' in (await f.run('listTracks', {})).tracks[0], false);
+  assert.equal(f.transactions.length, 0);
+});
+
+test('split_clips uses the native razor on 27.1 in one step, also for speed-changed clips', async () => {
+  const f = fixture(); pair(f, 0, 100); const { calls } = withNewer(f);
+  f.v.clips[0].speed = 2; f.a.clips[0].speed = 2;
+  assert.equal((await f.run('splitClips', { timeTicks: '40' })).splitClips, 2);
+  assert.deepEqual(calls, [['razor', 'video', 0, '40', false, 'video'], ['razor', 'audio', 0, '40', false, 'video']]);
+  assert.deepEqual(f.layout(), [['0-40@1000', '40-100@1040'], ['0-40@1000', '40-100@1040']]);
+  assert.equal(f.transactions.length, 1);
+  await assert.rejects(f.run('splitClips', { timeTicks: '45' }), { code: 'TIME_NOT_ON_FRAME' });
+
+  const g = fixture(); pair(g, 0, 100); withNewer(g);
+  await g.run('cutRanges', { closeGaps: true, ranges: [{ startTicks: '20', endTicks: '40' }] });
+  assert.deepEqual(g.layout(), [['0-20@1000', '20-80@1040'], ['0-20@1000', '20-80@1040']]);
+
+  const h = fixture(); pair(h, 0, 100); withNewer(h, { slip: 1n });
+  await assert.rejects(h.run('splitClips', { timeTicks: '40' }), { code: 'OPERATION_OUTCOME_UNKNOWN' });
+});
+
+test('set_clip_speed keeps the source range, checks room and confirms the result', async () => {
+  const f = fixture(); pair(f, 0, 100); pair(f, 100, 200, 2000, 'second'); const { calls } = withNewer(f);
+  const both = (index = 0) => [f.locator(f.v, index), f.locator(f.a, index)];
+  await assert.rejects(f.run('setClipSpeed', { clips: both() }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('setClipSpeed', { clips: both(), speed: '0' }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('setClipSpeed', { clips: [f.locator(f.v, 0), f.locator(f.a, 1)], speed: '2' }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('setClipSpeed', { clips: both(), speed: '0.5' }), { code: 'NO_ROOM' });
+  assert.equal(f.transactions.length, 0);
+  const fast = await f.run('setClipSpeed', { clips: both(), speed: '2', maintainPitch: true });
+  assert.deepEqual(calls[0], ['speed', 2, { speed: 2, duration: '50', ripple: false, pitch: true }]);
+  assert.deepEqual([fast.lengthAsRequested, fast.previousSpeed, fast.clips.map((c) => [c.endTicks, c.speed])], [true, 1, [['50', 2], ['50', 2]]]);
+  // From 2x to 3x: 50 x 2 / 3 rounds to a whole frame.
+  await f.run('setClipSpeed', { clips: both(), speed: '3' });
+  assert.equal(calls[1][2].duration, '30');
+  const back = await f.run('setClipSpeed', { clips: both(), reverse: true });
+  assert.deepEqual([calls[2][2].duration, calls[2][2].speed, back.clips[0].reversed], ['30', 3, true]);
+  await f.run('setClipSpeed', { clips: both(1), speed: '0.5', keepDuration: true });
+  assert.equal(calls[3][2].duration, '100');
+  await f.run('setClipSpeed', { clips: both(), speed: '1', ripple: true });
+  assert.deepEqual([calls[4][2].duration, calls[4][2].ripple], ['90', true]);
+
+  const g = fixture(); pair(g, 0, 100); withNewer(g, { slip: 10n });
+  assert.equal((await g.run('setClipSpeed', { clips: [g.locator(g.v, 0)], speed: '2' })).lengthAsRequested, false);
+  g.module.ClipSpeed.createSetClipSpeedAction = () => () => {};
+  await assert.rejects(g.run('setClipSpeed', { clips: [g.locator(g.v, 0)], speed: '4' }), { code: 'OPERATION_OUTCOME_UNKNOWN' });
+});
+
+test('set_track locks and targets tracks on 27.1 and reads the state back', async () => {
+  const f = fixture(); pair(f, 0, 100); withNewer(f);
+  const track = { trackType: 'video', trackIndex: 0 };
+  const result = await f.run('setTrack', { ...track, locked: true, targeted: false });
+  assert.deepEqual([result.locked, result.targeted, result.muted], [true, false, false]);
+  const [row] = (await f.run('listTracks', {})).tracks;
+  assert.deepEqual([row.locked, row.targeted], [true, false]);
+  f.v.native.createSetLockedAction = () => () => {};
+  await assert.rejects(f.run('setTrack', { ...track, locked: false }), { code: 'OPERATION_OUTCOME_UNKNOWN' });
+});
+
+test('save_effect_preset writes chosen effects to a checked project path', async () => {
+  const f = fixture(); const c = f.clip(f.v, 0, 100); withNewer(f);
+  c.components.push(f.component('AE.Blur'));
+  f.module.Constants.EffectPresetTimingMode = { SCALE: 's', ANCHOR_TO_IN_POINT: 'in', ANCHOR_TO_OUT_POINT: 'out' };
+  const files = [];
+  f.module.EffectPresets = { createFile: async (...a) => { files.push(a); return files.length < 3; } };
+  const save = (extra) => f.run('saveEffectPreset', { ...f.locator(f.v, 0), name: 'Look', outputPath: 'presets/look.prfpset', what: 'effects', ...extra });
+  await assert.rejects(save({ outputPath: 'look.txt' }), { code: 'INVALID_API_ARGUMENT' });
+  assert.deepEqual((await save()).effects, ['AE.Blur']);
+  assert.deepEqual(files[0], [c.native, [c.components[1]], { name: 'Look', description: '', timingMode: 'in', outputPath: '/root/presets/look.prfpset' }]);
+  assert.deepEqual((await save({ what: 'all', timing: 'scale' })).effects, ['AE.ADBE Motion', 'AE.Blur']);
+  await assert.rejects(save(), { code: 'HOST_WRITE_FAILED' });
+  c.components.pop();
+  await assert.rejects(save(), { code: 'EFFECT_NOT_FOUND' });
+});
+
+test('create_layer_item uses sequence size and rate and confirms one new item', async () => {
+  const f = fixture(); const { media, root } = withProject(f); withNewer(f);
+  const items = [media], made = []; root.getItems = async () => items;
+  f.sequence.getSettings = async () => ({ getVideoFrameRect: async () => ({ width: 1080, height: 1920 }), getVideoFrameRate: () => ({ value: 25 }) });
+  f.module.Color = class { constructor(...v) { this.v = v; } };
+  const add = (kind, name) => { const id = `layer${items.length}`; const item = { name, getId: () => id, createSetNameAction: (v) => () => { item.name = v; } };
+    items.push(item); made.push(kind); };
+  f.module.ProjectActions = {
+    createAdjustmentLayerProjectItemAction: (p, rate, o) => () => { assert.deepEqual([rate.value, o], [25, { width: 1080, height: 1920 }]); add('adjustment', 'Adjustment Layer'); },
+    createColorMatteProjectItemAction: (p, color, rate, o) => () => { assert.deepEqual([color.v, o.name], [[1, 0, 0.2, 1], 'Red']); add('matte', o.name); },
+    createTransparentVideoProjectItemAction: () => () => {},
+  };
+  const layer = await f.run('createLayerItem', { kind: 'adjustment_layer', name: 'Grade' });
+  assert.deepEqual([layer.itemId, layer.name, items[1].name, layer.width], ['layer1', 'Grade', 'Grade', 1080]);
+  assert.equal((await f.run('createLayerItem', { kind: 'color_matte', name: 'Red', color: '#FF0033' })).itemId, 'layer2');
+  await assert.rejects(f.run('createLayerItem', { kind: 'color_matte' }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('createLayerItem', { kind: 'adjustment_layer', color: '#FF0033' }), { code: 'INVALID_REQUEST' });
+  await assert.rejects(f.run('createLayerItem', { kind: 'transparent_video' }), { code: 'OPERATION_OUTCOME_UNKNOWN' });
+  assert.deepEqual(made, ['adjustment', 'matte']);
+});

@@ -25,6 +25,10 @@ If the tools are missing or do not answer, say so and ask the person to open the
 | Remove words, retakes, filler | `get_sequence_transcript`, then `cut_words` |
 | Cut out a time range, razor at a time | `cut_ranges`, `split_clips` |
 | Add, move, trim, remove, disable a clip | `add_clip`, `move_clip`, `trim_clip`, `remove_clips`, `set_clip_state` |
+| Speed up, slow down, reverse (27.1) | `set_clip_speed` |
+| Lock a track (27.1) | `set_track` |
+| Adjustment layer, color background (27.1) | `create_layer_item`, then `add_clip` |
+| Save a look as a preset file (27.1) | `save_effect_preset` |
 | Sync camera and recorder | `find_audio_offset`, then `move_clip` |
 | Get a transcript | `transcribe_clip`, then `api_get_job` |
 | Animated subtitles from speech | `add_transcript_captions` |
@@ -57,7 +61,7 @@ All names carry the `premiere_` prefix. Step-by-step recipes with arguments are 
 
 ## What Premiere does not let plugins do
 
-Clip speed, reverse, freeze frame; new tracks; audio transitions (use `fade_audio`); caption-track items (subtitles are graphics); linking, nesting, adjustment layers; copying curves and masks. Say so and offer the nearest real option; do not fake it with a different edit.
+Freeze frame; new tracks; audio transitions (use `fade_audio`); caption-track items (subtitles are graphics); linking, nesting; copying curves and masks. Before Premiere 27.1 also clip speed, reverse, track lock and adjustment layers: those tools answer `UNSUPPORTED_HOST`. Say so and offer the nearest real option; do not fake it with a different edit.
 
 ## Finish
 

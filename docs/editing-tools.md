@@ -1,16 +1,16 @@
-# Named editing tools (0.4.26)
+# Named editing tools (0.4.27)
 
-47 tools so an agent does not have to assemble common edits from the `premiere_api_*` adapter. 44 wrap documented UXP members; three measure files with FFmpeg. All names carry the `premiere_` prefix. Times are exact integer ticks. None of them saves the project.
+50 tools so an agent does not have to assemble common edits from the `premiere_api_*` adapter. 47 wrap documented UXP members; three measure files with FFmpeg. All names carry the `premiere_` prefix. Times are exact integer ticks. None of them saves the project.
 
 | Area | Read | Write |
 | --- | --- | --- |
-| Timeline | `list_tracks`, `get_sequence_settings`, `get_selection` | `add_clip`, `remove_clips`, `split_clips`, `cut_ranges`, `cut_words`, `set_clip_state`, `set_track`, `set_playhead`, `set_selection` |
+| Timeline | `list_tracks`, `get_sequence_settings`, `get_selection` | `add_clip`, `remove_clips`, `split_clips`, `cut_ranges`, `cut_words`, `set_clip_speed`, `set_clip_state`, `set_track`, `set_playhead`, `set_selection` |
 | Sequence | | `set_sequence_range`, `set_sequence_settings` |
-| Effects | `list_clip_effects`, `list_available_effects` | `add_effect`, `remove_effect`, `set_effect_param`, `remove_keyframes`, `animate_clip`, `copy_effects` |
+| Effects | `list_clip_effects`, `list_available_effects` | `add_effect`, `remove_effect`, `set_effect_param`, `remove_keyframes`, `animate_clip`, `copy_effects`, `save_effect_preset` |
 | Sound | `find_silence`, `find_audio_offset` | `fade_audio` |
 | Transitions, titles | | `add_transition`, `remove_transition`, `insert_mogrt`, `add_captions`, `add_transcript_captions`, `set_graphic_text` |
 | Markers | `list_markers` | `add_marker`, `update_marker`, `remove_marker` |
-| Media | `get_item_info`, `list_offline_media` | `create_subclip`, `attach_proxy`, `relink_media` |
+| Media | `get_item_info`, `list_offline_media` | `create_layer_item`, `create_subclip`, `attach_proxy`, `relink_media` |
 | Speech | `get_clip_transcript`, `get_sequence_transcript` | `transcribe_clip` |
 | Export | `check_export` | `export_frame`, `export_sequence`, `export_timeline` |
 
@@ -18,7 +18,7 @@ All writes work directly on any sequence in the open project; no copy, backup or
 
 ## Splitting and cutting
 
-Premiere UXP has no razor. `split_clips` copies a crossing clip past the end of the sequence, trims both halves and moves the right half back. `cut_ranges` splits at every boundary, removes the material inside on all video and audio tracks and, with `closeGaps`, moves later clips left. Both handle linked copies, use several undo steps and report `OPERATION_OUTCOME_UNKNOWN` if the edit stops part way. They refuse tracks with transitions and clips that are not 1x forward; closing gaps also refuses caption tracks. Markers do not move. Limits: 200 clips and 10 ranges per call.
+On Premiere 27.1 `split_clips` uses the native razor: one undo step, any clip speed, and it refuses only a transition that covers the cut time. Older versions have no razor, so it copies a crossing clip past the end of the sequence, trims both halves and moves the right half back. `cut_ranges` splits at every boundary, removes the material inside on all video and audio tracks and, with `closeGaps`, moves later clips left. Both handle linked copies and report `OPERATION_OUTCOME_UNKNOWN` if the edit stops part way. `cut_ranges`, and `split_clips` before 27.1, use several undo steps and refuse tracks with transitions and clips that are not 1x forward; closing gaps also refuses caption tracks. Markers do not move. Limits: 200 clips and 10 ranges per call.
 
 ## Pauses and sync by sound
 
@@ -56,9 +56,18 @@ These are graphics, not caption-track items, so they are burned into the picture
 
 `animate_clip` writes 2–20 keyframes for position, scale, rotation, anchor or opacity in one call, with linear, eased or hold interpolation. Offsets count from the visible clip start. By default a keyframe is written at the clip's source In point plus the offset. This time base is an assumption until checked in Premiere; `timeBase` switches it to `clip` or `sequence`. Read `list_clip_effects` first for the current values and units.
 
-## Not available in Premiere UXP (through 27.0 documentation)
+## Premiere 27.1
 
-Clip speed, reverse and freeze frame; creating or editing caption-track items; adding or deleting tracks; audio transitions; link/unlink and nest as timeline commands; creating adjustment layers or plain text titles; track lock. ExtendScript, QE and CEP stay excluded by project policy.
+These commands follow Adobe's type declarations 27.1.0-beta.68 (2026-12-17). They have not been run in Premiere 27.1, and Adobe can still change the API. Older versions return `UNSUPPORTED_HOST` before any edit.
+
+- `set_clip_speed` takes a multiplier (`"2"` is twice as fast) and/or `reverse`. List a clip together with its linked sound or picture, otherwise they go out of sync. The clip keeps its source range, so its length changes; `keepDuration` keeps the length. A longer clip needs free space or `ripple`. The result shows the speed read back, and `lengthAsRequested` is false when Premiere chose another length.
+- `set_track` also takes `locked` and `targeted`; `list_tracks` shows both.
+- `create_layer_item` puts an adjustment layer, color matte or transparent video in the root of the Project panel, with the size and frame rate of the sequence. Place it with `add_clip`.
+- `save_effect_preset` writes a new `.prfpset` file from the effects of one clip. The folder must exist. The person imports the file in the Effects panel.
+
+## Not available in Premiere UXP (through the 27.1 beta)
+
+Freeze frame; creating or editing caption-track items; adding or deleting tracks; audio transitions; link/unlink and nest as timeline commands; plain text titles. Clip speed, reverse, adjustment layers and track lock need Premiere 27.1. ExtendScript, QE and CEP stay excluded by project policy.
 
 ## Verification
 

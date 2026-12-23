@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.27 — local candidate
+
+Prepare for Premiere 27.1, from Adobe's beta type declarations. Add `set_clip_speed` (speed, reverse, ripple, pitch), `create_layer_item` (adjustment layer, color matte, transparent video) and `save_effect_preset`. `split_clips` and `cut_ranges` use the native razor there, and `set_track` and `list_tracks` cover lock and targeting. Older versions refuse the new commands and keep the previous split. None of this has been run in Premiere 27.1. The server lists 94 tools, 34 of them read-only. See [0.4.27](docs/release/candidate-0.4.27.md).
+
 ## 0.4.26 — local candidate
 
 Add 13 tools: `find_silence`, `find_audio_offset`, `check_export`, `get_sequence_transcript`, `cut_words`, `add_transcript_captions`, `transcribe_clip`, `copy_effects`, `fade_audio`, `create_subclip`, `attach_proxy`, `relink_media` and `list_offline_media`. The first three run FFmpeg on files inside the project folder with fixed arguments. See [0.4.26](docs/release/candidate-0.4.26.md).
